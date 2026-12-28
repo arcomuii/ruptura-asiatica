@@ -1,0 +1,74 @@
+# Ruptura asiática 4H
+
+Estrategia de ruptura del rango asiático en temporalidad 4H para **EURUSD** (forex spot) y **BTCUSDT** (spot/perpetuo), con scripts de señal/backtest, un ejecutor automático para servidor propio (Bitunix + Capital.com, demo por defecto) y plantilla de video vertical para Threads.
+
+> ⚠️ Esto **no es recomendación de inversión**. Es un proyecto personal en validación forward. Los resultados de backtest son *in-sample* (la estrategia se eligió mirando esos mismos datos) y no garantizan resultados futuros. Opera solo con dinero que puedas perder.
+
+## La estrategia
+
+- **Rango asiático:** máximo y mínimo de las velas 4H de **18:00 y 22:00** (America/Monterrey).
+- **Ruptura:** la vela de **02:00** o la de **06:00** cierra fuera del rango.
+- **Entrada:** a la apertura de la vela siguiente (chequeos 06:05 y 10:05 Monterrey).
+- **Stop loss:**
+  - EURUSD: al punto medio del rango, con mínimo de 1×ATR(14) 4H.
+  - BTC: 2×ATR(14) 4H.
+- **Take profit:** 1.5R (1.5 veces el riesgo) en ambos.
+- **Límites:** máximo 1 operación al día por instrumento, ninguna nueva mientras la anterior siga abierta, cierre forzado a los 7 días.
+- **Filtro de dirección vigente:** solo SHORT (lectura de tendencia semanal bajista), configurable a solo LONG o ambas.
+- EURUSD opera lunes a viernes, con pausas configurables en feriados; BTC opera todos los días.
+
+## Backtest (lectura honesta)
+
+| Instrumento | Periodo | Operaciones | Resultado | Profit factor | Drawdown máx. |
+|---|---|---|---|---|---|
+| EURUSD 4H (Dukascopy, costo 1 pip) | 2022-12-19 a 2026-12-17 | 503 (~10.5/mes) | +33.05R | 1.12 | −20.93R |
+| BTCUSDT spot 4H (Binance, 0.05%/lado) | 2022-12-19 a 2026-12-21 | 426 (~9/mes) | +35.92R | 1.16 | −14.60R |
+
+Ambos positivos en entrenamiento y en el último año de validación, pero con profit factor delgado, drawdowns grandes y años perdedores dentro del periodo (EURUSD perdió −14.81R en 2024; BTC −10.12R en 2023 y su resultado lo carga 2024). En el perpetuo de BTC las mismas reglas rindieron menos (+26.77R, último año negativo, sin contar funding). Conclusión: **candidata para validación en demo/forward, no una ventaja probada.**
+
+## Estructura del repo
+
+```
+senales/        Scripts de señal y backtest (EURUSD TwelveData, BTC Binance)
+servidor/       Ejecutor automático para tu servidor (pm2, demo por defecto)
+video/          Plantilla de video vertical de ruptura para Threads
+herramientas/   Calculadora de riesgo (riesgo / posición / margen separados)
+```
+
+## Uso rápido
+
+### Señales
+
+```bash
+node senales/btcusdt-asian-breakout-4h.js     # imprime ENTRADA o "Sin ruptura valida"
+node senales/eurusd-asian-breakout-4h.js
+```
+
+### Ejecutor en tu servidor (pm2)
+
+```bash
+cd servidor
+cp .env.example .env        # llena tus claves SOLO en tu servidor
+node asiatico-auto.js --simular
+pm2 start ecosystem.config.js
+pm2 save && pm2 startup
+```
+
+Detalle completo en [`servidor/README.md`](servidor/README.md).
+
+## Configuración (`.env`)
+
+| Variable | Default | Qué hace |
+|---|---|---|
+| `MODO` | `demo` | `demo` = Capital.com demo y Bitunix simulado; `real` = dinero real |
+| `SOLO_SHORT` / `SOLO_LONG` | `true` / `false` | Dirección manual; ambos `true` bloquea el arranque |
+| `APALANCAMIENTO` | `5` | Margen aislado en Bitunix |
+| `RIESGO_USD` | `0.65` | Pérdida si toca el SL; cantidad = riesgo ÷ distancia al SL |
+| `PAUSAS_EURUSD` | `2026-12-31,2027-01-01` | Fechas sin buscar entrada EURUSD (BTC sigue diario) |
+
+Las claves de API viven únicamente en el `.env` de tu servidor: nunca en el código, nunca en este repo. Usa claves solo-trading sin permiso de retiro donde el broker lo permita.
+
+## Seguridad
+
+- Sin credenciales en el repo; `.gitignore` excluye `.env`, estados, logs y datos.
+- Guardas del ejecutor: sin credenciales no opera, máximo 1 operación/día, verifica posición abierta, re-verifica el precio antes de enviar y bloquea si el mínimo del broker obligaría a arriesgar más de lo configurado.

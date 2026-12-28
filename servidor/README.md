@@ -1,0 +1,151 @@
+# Asiático automático — Bitunix + Capital.com
+
+Automatiza tu estrategia de **ruptura asiática 4H** en tu servidor, con proceso
+permanente en **pm2**. Sin dependencias de npm (solo Node 18+).
+
+- **BTCUSDT** en Bitunix (perpetuo) y **EURUSD** en Capital.com.
+- Rango asiático = velas 4H de 18:00 y 22:00 (America/Monterrey); ruptura al
+  cierre de la vela de 02:00 o 06:00; entrada a la apertura siguiente.
+  El proceso chequea a las **06:05 y 10:05 Monterrey** y vigila cierres cada 5 min.
+- EURUSD: SL al punto medio del rango (mínimo 1×ATR), TP 1.5R, lunes a viernes.
+- BTC: SL 2×ATR, TP 1.5R, todos los días.
+- Máximo 1 operación al día por instrumento, ninguna nueva mientras la anterior
+  siga abierta, cierre forzado a los 7 días.
+- **Dirección manual con dos interruptores en `.env`: `SOLO_SHORT` / `SOLO_LONG`**
+  (por defecto solo SHORT). Ver sección «Solo SHORT / Solo LONG».
+- **Modo por defecto: demo.** Capital.com va contra su cuenta demo; Bitunix
+  (sin demo de futuros) solo simula y lo deja en el log. Dinero real solo con
+  `MODO=real` en tu `.env`.
+
+> Recuerda el contexto: en backtest la estrategia rindió +33R (EURUSD) y +36R
+> (BTC spot) en 4 años, con drawdowns grandes y años negativos; en perpetuos
+> BTC rindió menos y el último año no validó. Es candidata en validación,
+> no ventaja probada. Déjala en demo hasta que tú decidas.
+
+## Instalación
+
+```bash
+# 1) Node 18 o más nuevo (revisa con: node --version)
+# 2) Descomprime el paquete y entra a la carpeta
+unzip asiatico-auto.zip
+cd asiatico-auto
+
+# 3) Crea tu configuración (claves SOLO aquí, en tu servidor)
+cp .env.example .env
+nano .env        # llena MODO, SOLO_SHORT/SOLO_LONG, apalancamiento, monto y claves
+
+# 4) Prueba sin enviar nada (simulación de tamaño)
+node asiatico-auto.js --simular bitunix SHORT 46678 48932 43296
+node asiatico-auto.js --simular capital SHORT 1.06800 1.07100 1.06350
+
+# 5) Un chequeo manual con datos actuales (en demo no envía dinero real)
+node asiatico-auto.js --una-vez
+
+# 6) Instala pm2 y deja el proceso permanente
+npm install -g pm2
+pm2 start ecosystem.config.js
+pm2 save
+pm2 startup      # sigue la instrucción que imprima (arranque al reiniciar)
+```
+
+## Comandos pm2 útiles
+
+```bash
+pm2 status                    # ¿está corriendo?
+pm2 logs asiatico-auto        # ver el log en vivo
+pm2 restart asiatico-auto     # reiniciar (tras cambiar el .env)
+pm2 stop asiatico-auto        # detener
+pm2 delete asiatico-auto      # quitar de pm2
+node asiatico-auto.js --estado  # posiciones e historial guardados
+```
+
+## Configuración (.env)
+
+| Variable | Default | Qué hace |
+|---|---|---|
+| `MODO` | `demo` | `demo` = Capital demo + Bitunix simulado. `real` = dinero real. |
+| `SOLO_SHORT` / `SOLO_LONG` | `true` / `false` | Dirección manual (ver abajo). Ambos `true` = error, no opera. |
+| `DIRECCION` | — | Formato anterior (`SHORT`/`LONG`/`AMBAS`); solo se usa si no están los interruptores. |
+| `APALANCAMIENTO` | `5` | Bitunix (margen aislado). En Capital es de la cuenta. |
+| `MONTO_MODO` | `riesgo` | `riesgo` o `posicion`. |
+| `RIESGO_USD` | `0.65` | Pérdida si toca el SL (modo riesgo). Cantidad = riesgo ÷ distancia al SL. |
+| `MONTO_POSICION_USD` | `25` | Posición fija (modo posicion). |
+| `RIESGO_MAX_USD` | `1.30` | Tope de pérdida en modo posicion; si se pasa, no abre. |
+| `ACTIVAR_BITUNIX` / `ACTIVAR_CAPITAL` | `si` | Apaga un broker sin borrar claves. |
+| `PAUSAS_EURUSD` | `2026-12-31,2027-01-01` | Fechas Monterrey sin entrada EURUSD (fin de año; BTC sigue diario). Vacío = sin pausas. |
+| `CAPITAL_MIN_UNIDADES` | `100` | Mínimo EURUSD de Capital.com. Si tu riesgo da menos, **no abre** (no arriesga de más). |
+| `TWELVEDATA_API_KEY` | `demo` | Señal EURUSD. La demo alcanza para 2 chequeos/día. |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | vacío | Avisos opcionales de apertura/cierre/error. |
+
+Ejemplo de tamaño (riesgo $0.65, 5x): BTC SHORT entrada 46678, SL 48932 →
+cantidad teórica 0.000288 BTC, posición ≈ $13.44, margen ≈ $2.69. Bitunix
+acepta pasos de 0.0001 BTC, así que la cantidad ejecutable se redondea hacia
+abajo a 0.0002 BTC (posición $9.34, pérdida si toca SL $0.45): nunca arriesga
+más de lo configurado.
+Ojo: riesgo, posición y margen son tres números distintos; el apalancamiento
+solo cambia el margen, nunca la pérdida.
+
+## Solo SHORT / Solo LONG
+
+La dirección se controla a mano con dos interruptores en `.env`. Es la única
+fuente de verdad y aplica igual a Bitunix (BTC) y Capital.com (EURUSD): la
+señal contraria se suprime, no consume el máximo del día y queda en el log
+como «suprimida por dirección».
+
+```bash
+# Solo SHORT (default actual)
+SOLO_SHORT=true
+SOLO_LONG=false
+
+# Solo LONG (cuando decidas cambiar)
+SOLO_SHORT=false
+SOLO_LONG=true
+
+# Ambas direcciones
+SOLO_SHORT=false
+SOLO_LONG=false
+```
+
+⚠️ **Ambos en `true` es contradictorio**: el proceso da error al arrancar y
+no opera, hasta que corrijas el `.env`.
+
+Compatibilidad: el formato anterior `DIRECCION=SHORT|LONG|AMBAS` sigue
+funcionando solo si no están los interruptores en tu `.env`. Si están los
+interruptores, mandan ellos y `DIRECCION` se ignora (con aviso en el log).
+
+Para aplicar el cambio en pm2:
+
+```bash
+nano .env                  # cambia SOLO_SHORT / SOLO_LONG
+pm2 restart asiatico-auto  # aplica la nueva dirección
+pm2 logs asiatico-auto     # confirma: "SOLO_SHORT=... SOLO_LONG=..."
+```
+
+## Seguridad y guardas
+
+- Claves solo en `.env` de tu servidor. Bitunix: crea claves **solo-trading,
+  sin retiro**. Capital.com: su llave es de acceso total a la cuenta, por eso
+  nunca la pegues en un chat ni la subas a ningún lado.
+- Sin credenciales no opera (simula y lo dice en el log).
+- No duplica: máximo 1 al día por instrumento y verifica posición abierta en
+  el broker antes de abrir.
+- Re-verifica el precio antes de enviar: si ya pasó TP/SL o se alejó más de
+  1R de la entrada, descarta la señal.
+- Si el mínimo del broker obliga a arriesgar más que lo configurado, bloquea.
+- Bitunix: abre con SL en la orden y coloca el TP real con
+  `/tpsl/place_order`. Si el TP fallara tras abrir, te avisa por log/Telegram
+  que la posición SÍ quedó abierta para que pongas el TP a mano.
+- Estado en `estado.json`, logs en `logs/` (y `pm2 logs`).
+
+## Archivos
+
+```
+asiatico-auto.js        daemon + comandos (--una-vez, --estado, --simular)
+src/config.js           carga .env
+src/comun.js            tamaño, guardas, Telegram, hora Monterrey
+src/senal.js            detección de ruptura (Binance / TwelveData)
+src/bitunix.js          órdenes Bitunix (firma doble SHA256, hedge mode)
+src/capital.js          órdenes Capital.com (demo/real según MODO)
+ecosystem.config.js     pm2
+.env.example            plantilla comentada
+```

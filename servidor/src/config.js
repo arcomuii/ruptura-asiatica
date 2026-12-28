@@ -1,0 +1,108 @@
+// Configuración desde .env (junto a la raíz del paquete). Sin dependencias.
+const fs = require('fs');
+const path = require('path');
+const RAIZ = path.join(__dirname, '..');
+
+(function cargarEnv() {
+  for (const nombre of ['.env', '.env.local']) {
+    try {
+      for (const linea of fs.readFileSync(path.join(RAIZ, nombre), 'utf8').split('\n')) {
+        const m = linea.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/);
+        if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+      }
+    } catch {}
+  }
+})();
+
+const num = (k, def) => { const v = Number(process.env[k]); return Number.isFinite(v) && v > 0 ? v : def; };
+const si = (k, def) => {
+  const v = String(process.env[k] || '').toLowerCase();
+  if (['si', 'sí', 'true', '1'].includes(v)) return true;
+  if (['no', 'false', '0'].includes(v)) return false;
+  return def;
+};
+
+const MODO = String(process.env.MODO || 'demo').toLowerCase() === 'real' ? 'real' : 'demo';
+
+// --- Dirección manual: SOLO_SHORT / SOLO_LONG (fuente de verdad) ---
+//   SOLO_SHORT=true  SOLO_LONG=false -> solo SHORT (default)
+//   SOLO_SHORT=false SOLO_LONG=true  -> solo LONG
+//   SOLO_SHORT=false SOLO_LONG=false -> ambas
+//   ambos true -> ERROR al arrancar, no opera (configuración contradictoria)
+// Compatibilidad: si ninguno de los dos interruptores está en .env, se usa
+// DIRECCION=SHORT|LONG|AMBAS (formato anterior). Si están los interruptores,
+// mandan ellos y DIRECCION se ignora.
+function interruptor(k) {
+  if (!(k in process.env) || String(process.env[k]).trim() === '') return null;
+  const v = String(process.env[k]).trim().toLowerCase();
+  if (['true', 'si', 'sí', '1'].includes(v)) return true;
+  if (['false', 'no', '0'].includes(v)) return false;
+  throw new Error(`Configuración inválida: ${k}=${process.env[k]}. Usa true o false. No se opera.`);
+}
+const swShort = interruptor('SOLO_SHORT');
+const swLong = interruptor('SOLO_LONG');
+let DIRECCION, SOLO_SHORT, SOLO_LONG, DIRECCION_FUENTE;
+if (swShort !== null || swLong !== null) {
+  SOLO_SHORT = swShort === true;
+  SOLO_LONG = swLong === true;
+  if (SOLO_SHORT && SOLO_LONG) {
+    throw new Error('Configuración contradictoria: SOLO_SHORT=true y SOLO_LONG=true a la vez. ' +
+      'Deja uno en true y el otro en false (o ambos en false para ambas direcciones). No se opera.');
+  }
+  DIRECCION = SOLO_SHORT ? 'SHORT' : SOLO_LONG ? 'LONG' : 'AMBAS';
+  DIRECCION_FUENTE = 'SOLO_SHORT/SOLO_LONG';
+  if (process.env.DIRECCION) {
+    console.error(`Aviso: DIRECCION=${process.env.DIRECCION} se ignora; mandan SOLO_SHORT=${SOLO_SHORT} y SOLO_LONG=${SOLO_LONG}.`);
+  }
+} else {
+  DIRECCION = ['SHORT', 'LONG', 'AMBAS'].includes(String(process.env.DIRECCION || '').toUpperCase())
+    ? String(process.env.DIRECCION).toUpperCase() : 'SHORT';
+  SOLO_SHORT = DIRECCION === 'SHORT';
+  SOLO_LONG = DIRECCION === 'LONG';
+  DIRECCION_FUENTE = process.env.DIRECCION ? 'DIRECCION (formato anterior)' : 'default';
+}
+// ¿La dirección de una señal está permitida? Aplica igual a Bitunix y Capital.com.
+const permiteDireccion = dir => DIRECCION === 'AMBAS' || dir === DIRECCION;
+
+// --- Pausas EURUSD (feriados / fin de año) ---
+// PAUSAS_EURUSD=2026-12-31,2027-01-01  (fechas America/Monterrey, separadas por coma)
+// Esos días no se busca entrada EURUSD (BTC sigue diario). Si la variable no
+// está en .env, se usan las pausas de fin de año ya decididas; déjala vacía
+// (PAUSAS_EURUSD=) para no pausar ningún día.
+const PAUSAS_EURUSD = (() => {
+  const bruto = 'PAUSAS_EURUSD' in process.env ? process.env.PAUSAS_EURUSD : '2026-12-31,2027-01-01';
+  const fechas = String(bruto).split(',').map(s => s.trim()).filter(Boolean);
+  for (const f of fechas) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) {
+      throw new Error(`Configuración inválida: PAUSAS_EURUSD contiene "${f}". Usa fechas YYYY-MM-DD separadas por coma. No se opera.`);
+    }
+  }
+  return fechas;
+})();
+
+module.exports = {
+  RAIZ,
+  MODO,                                   // demo (default) | real
+  DIRECCION,                              // SHORT (default) | LONG | AMBAS (resuelta)
+  SOLO_SHORT,                             // interruptor manual en .env
+  SOLO_LONG,                              // interruptor manual en .env
+  DIRECCION_FUENTE,                       // de dónde salió la dirección
+  permiteDireccion,                       // filtro de dirección (ambos brokers)
+  PAUSAS_EURUSD,                          // fechas YYYY-MM-DD sin entrada EURUSD
+  APALANCAMIENTO: Math.round(num('APALANCAMIENTO', 5)),
+  MONTO_MODO: String(process.env.MONTO_MODO || 'riesgo').toLowerCase() === 'posicion' ? 'posicion' : 'riesgo',
+  RIESGO_USD: num('RIESGO_USD', 0.65),    // pérdida si toca el SL
+  MONTO_POSICION_USD: num('MONTO_POSICION_USD', 25),
+  RIESGO_MAX_USD: num('RIESGO_MAX_USD', 1.30), // tope en modo posicion / bloqueo por mínimo
+  ACTIVAR_BITUNIX: si('ACTIVAR_BITUNIX', true),
+  ACTIVAR_CAPITAL: si('ACTIVAR_CAPITAL', true),
+  CAPITAL_MIN_UNIDADES: Math.round(num('CAPITAL_MIN_UNIDADES', 100)),
+  TWELVEDATA_API_KEY: process.env.TWELVEDATA_API_KEY || 'demo',
+  TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || '',
+  TELEGRAM_CHAT_ID: process.env.TELEGRAM_CHAT_ID || '',
+  BITUNIX_API_KEY: process.env.BITUNIX_API_KEY || '',
+  BITUNIX_API_SECRET: process.env.BITUNIX_API_SECRET || '',
+  CAPITAL_API_KEY: process.env.CAPITAL_API_KEY || '',
+  CAPITAL_IDENTIFIER: process.env.CAPITAL_IDENTIFIER || '',
+  CAPITAL_PASSWORD: process.env.CAPITAL_PASSWORD || '',
+};

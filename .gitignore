@@ -1,0 +1,18 @@
+# Secretos — nunca subir
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Estado y logs locales
+*-state.json
+*.log
+logs/
+
+# Dependencias y datos
+node_modules/
+*.csv
+*.zip
+*.mp4
+.DS_Store

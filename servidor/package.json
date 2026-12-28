@@ -1,0 +1,14 @@
+{
+  "name": "asiatico-auto",
+  "version": "1.0.0",
+  "description": "Ruptura asiática 4H automática: Bitunix BTCUSDT + Capital.com EURUSD (pm2)",
+  "main": "asiatico-auto.js",
+  "scripts": {
+    "start": "node asiatico-auto.js",
+    "una-vez": "node asiatico-auto.js --una-vez",
+    "estado": "node asiatico-auto.js --estado"
+  },
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED",
+  "private": true
+}
