@@ -16,6 +16,7 @@ Estrategia de ruptura del rango asiático en temporalidad 4H para **EURUSD** (fo
 - **Límites:** máximo 1 operación al día por instrumento, ninguna nueva mientras la anterior siga abierta, cierre forzado a los 7 días.
 - **Filtro de dirección automático por tendencia semanal:** cierre semanal vs EMA20/EMA50 semanal por instrumento — **bajista solo SHORT, alcista solo LONG, mixta ambas direcciones**. Reemplaza el filtro manual solo SHORT anterior; en el ejecutor se apaga con `DIRECCION_AUTO=false` y vuelven los interruptores manuales `SOLO_SHORT`/`SOLO_LONG`. Los scripts de señal exponen la tendencia con `--tendencia` y la incluyen en `DATOS_RUPTURA` con `--con-tendencia`.
 - EURUSD opera lunes a viernes, con pausas configurables en feriados; BTC opera todos los días.
+- **Fuente de velas configurable:** BTC desde el perpetuo de **Bitunix** (klines públicos sin clave, default) o spot de Binance; EURUSD desde **Capital.com** (velas del broker con la sesión de tu `.env`, default) o TwelveData. Si la fuente elegida falla o trae datos viejos, cae a la alterna y lo registra; nunca opera con velas viejas. Ojo: el perpetuo de Bitunix difiere del spot (2026-12-29 cerraba ~$14–28 abajo de Binance) y la alineación 4H de Capital.com está pendiente de validar en demo.
 
 ## Backtest (lectura honesta)
 
@@ -29,7 +30,7 @@ Ambos positivos en entrenamiento y en el último año de validación, pero con p
 ## Estructura del repo
 
 ```
-senales/        Scripts de señal y backtest (EURUSD TwelveData, BTC Binance)
+senales/        Scripts de señal y backtest (velas Bitunix/Capital.com, respaldo Binance/TwelveData)
 servidor/       Ejecutor automático para tu servidor (pm2, demo por defecto)
 herramientas/   Calculadora de riesgo (riesgo / posición / margen separados)
 ```
@@ -65,6 +66,8 @@ Detalle completo en [`servidor/README.md`](servidor/README.md).
 | `APALANCAMIENTO` | `5` | Margen aislado en Bitunix |
 | `RIESGO_USD` | `0.65` | Pérdida si toca el SL; cantidad = riesgo ÷ distancia al SL |
 | `PAUSAS_EURUSD` | `2026-12-31,2027-01-01` | Fechas sin buscar entrada EURUSD (BTC sigue diario) |
+| `FUENTE_VELAS_BTC` | `bitunix` | `bitunix` (perpetuo, sin clave) o `binance` (spot); respaldo automático |
+| `FUENTE_VELAS_EURUSD` | `capital` | `capital` (broker, sesión de `.env`) o `twelvedata`; sin credenciales cae a TwelveData |
 
 Las claves de API viven únicamente en el `.env` de tu servidor: nunca en el código, nunca en este repo. Usa claves solo-trading sin permiso de retiro donde el broker lo permita.
 
@@ -76,4 +79,5 @@ Las claves de API viven únicamente en el `.env` de tu servidor: nunca en el có
 ## Novedades (2026-12-29)
 
 - Filtro de dirección automático por tendencia semanal en señales y ejecutor (antes solo SHORT manual).
+- Velas desde Bitunix (BTC perpetuo) y Capital.com (EURUSD) como fuentes configurables, con respaldo Binance/TwelveData.
 - Los videos de ruptura/resultado para redes se generan aparte y no forman parte de este repo.

@@ -132,7 +132,8 @@ async function daemon() {
     `apalancamiento=${cfg.APALANCAMIENTO}x monto=${cfg.MONTO_MODO}` +
     (cfg.MONTO_MODO === 'riesgo' ? ` riesgo=$${cfg.RIESGO_USD}` : ` posición=$${cfg.MONTO_POSICION_USD} tope riesgo=$${cfg.RIESGO_MAX_USD}`) +
     ` | Bitunix=${cfg.ACTIVAR_BITUNIX ? 'sí' : 'no'} Capital=${cfg.ACTIVAR_CAPITAL ? 'sí' : 'no'}` +
-    ` | pausas EURUSD=${cfg.PAUSAS_EURUSD.join(',') || 'ninguna'}`);
+    ` | pausas EURUSD=${cfg.PAUSAS_EURUSD.join(',') || 'ninguna'}` +
+    ` | velas BTC=${cfg.FUENTE_VELAS_BTC} EURUSD=${cfg.FUENTE_VELAS_EURUSD}`);
   if (cfg.MODO === 'real') log('⚠️ MODO=real: las órdenes van con dinero real.');
   const est = cargarEstado();
   let ultimoVigilancia = 0;

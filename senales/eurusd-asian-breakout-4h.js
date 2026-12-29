@@ -16,8 +16,15 @@
  *   Maximo 1 operacion al dia. Cierre forzado a las 42 velas (7 dias).
  *
  * Uso:
- *   node eurusd-asian-breakout-4h.js                  -> escaneo actual (TwelveData EUR/USD)
+ *   node eurusd-asian-breakout-4h.js                  -> escaneo actual
  *   node eurusd-asian-breakout-4h.js --backtest eurusd-4h-4y.csv 2022-12-19
+ *
+ * Fuente de velas del escaneo/tendencia: FUENTE_VELAS_EURUSD=capital
+ * (default, velas del broker; requiere CAPITAL_API_KEY, CAPITAL_IDENTIFIER
+ * y CAPITAL_PASSWORD en el entorno, MODO=demo|real elige el host) o
+ * twelvedata. Sin credenciales o si Capital.com falla, cae a TwelveData.
+ * La clave de Capital.com es de acceso total: solo en tu servidor, jamás
+ * en el repo. Alineación 4H de Capital.com pendiente de validar en demo.
  */
 const fs = require("fs");
 
@@ -139,7 +146,43 @@ function londonToEpochSec(dt) {
   return guess / 1000;
 }
 
-async function fetchTwelveData(interval, outputsize) {
+// Capital.com: GET /api/v1/prices/EURUSD?resolution=HOUR_4|WEEK|MINUTE_15
+// con sesión (POST /api/v1/session). Precios bid/ask -> punto medio.
+async function fetchCapital(interval, outputsize) {
+  const { CAPITAL_API_KEY, CAPITAL_IDENTIFIER, CAPITAL_PASSWORD } = process.env;
+  if (!CAPITAL_API_KEY || !CAPITAL_IDENTIFIER || !CAPITAL_PASSWORD) {
+    throw new Error("Capital.com sin credenciales en el entorno");
+  }
+  const host = (process.env.MODO || "demo").toLowerCase() === "real"
+    ? "https://api-capital.backend-capital.com"
+    : "https://demo-api-capital.backend-capital.com";
+  const ses = await fetch(`${host}/api/v1/session`, {
+    method: "POST",
+    headers: { "X-CAP-API-KEY": CAPITAL_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ identifier: CAPITAL_IDENTIFIER, password: CAPITAL_PASSWORD }),
+  });
+  if (!ses.ok) throw new Error(`Capital.com sesión HTTP ${ses.status}`);
+  const headers = { "X-CAP-API-KEY": CAPITAL_API_KEY, CST: ses.headers.get("cst"),
+                    "X-SECURITY-TOKEN": ses.headers.get("x-security-token") };
+  const resolution = { "4h": "HOUR_4", "1week": "WEEK", "15min": "MINUTE_15" }[interval];
+  const res = await fetch(`${host}/api/v1/prices/EURUSD?resolution=${resolution}&max=${outputsize}`,
+                          { headers });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !Array.isArray(j.prices) || !j.prices.length) {
+    throw new Error(`Capital.com velas HTTP ${res.status}`);
+  }
+  const mid = (p) => (Number(p.bid) + Number(p.ask)) / 2;
+  const out = j.prices.map((p) => ({
+    t: Date.parse(/Z$/.test(p.snapshotTimeUTC) ? p.snapshotTimeUTC : p.snapshotTimeUTC + "Z") / 1000,
+    o: mid(p.openPrice), h: mid(p.highPrice), l: mid(p.lowPrice), c: mid(p.closePrice),
+  })).sort((a, b) => a.t - b.t);
+  if (interval === "4h" && out.some((c) => new Date(c.t * 1000).getUTCHours() % 4 !== 0)) {
+    throw new Error("Capital.com velas 4H no alineadas a 18/22/02/06 Monterrey");
+  }
+  return out;
+}
+
+async function fetchTwelveDataRaw(interval, outputsize) {
   const url = "https://api.twelvedata.com/time_series?symbol=EUR/USD" +
     `&interval=${interval}&outputsize=${outputsize}&timezone=UTC&apikey=demo`;
   let lastErr = null;
@@ -161,8 +204,22 @@ async function fetchTwelveData(interval, outputsize) {
   throw lastErr;
 }
 
+const FUENTE_EURUSD = (process.env.FUENTE_VELAS_EURUSD || "capital").toLowerCase();
+let fuenteUsadaEurusd = FUENTE_EURUSD;
+async function fetchTwelveData(interval, outputsize) {
+  const orden = FUENTE_EURUSD === "twelvedata"
+    ? [["twelvedata", fetchTwelveDataRaw], ["capital", fetchCapital]]
+    : [["capital", fetchCapital], ["twelvedata", fetchTwelveDataRaw]];
+  let err;
+  for (const [nombre, fn] of orden) {
+    try { const v = await fn(interval, outputsize); fuenteUsadaEurusd = nombre; return v; }
+    catch (e) { err = e; console.error(`Velas EURUSD ${interval}: ${nombre} falló (${e.message}), probando alterna.`); }
+  }
+  throw err;
+}
+
 // Tendencia semanal objetiva (para el video de Threads): ultimo cierre
-// semanal cerrado vs EMA20/EMA50 semanal (TwelveData EUR/USD).
+// semanal cerrado vs EMA20/EMA50 semanal (fuente FUENTE_VELAS_EURUSD).
 // ALCISTA si precio > EMA20 > EMA50; BAJISTA si precio < EMA20 < EMA50;
 // en cualquier otro caso MIXTA (no se fuerza una direccion).
 function emaLast(values, period) {
@@ -177,7 +234,8 @@ async function tendenciaSemanal() {
   const ema20 = emaLast(closes, 20), ema50 = emaLast(closes, 50);
   const label = price > ema20 && ema20 > ema50 ? "ALCISTA"
     : price < ema20 && ema20 < ema50 ? "BAJISTA" : "MIXTA";
-  return { label, timeframe: "semanal", price, ema20, ema50, source: "TwelveData EUR/USD" };
+  return { label, timeframe: "semanal", price, ema20, ema50,
+           source: fuenteUsadaEurusd === "capital" ? "Capital.com EURUSD" : "TwelveData EUR/USD" };
 }
 
 async function scan() {

@@ -74,4 +74,40 @@ async function sigueAbierta(registro) {
   return abiertas.some(p => String(p.position?.dealId) === String(registro.dealId));
 }
 
-module.exports = { abrir, cerrar, sigueAbierta };
+// Velas históricas EURUSD del propio broker:
+// GET /api/v1/prices/{epic}?resolution=HOUR_4|WEEK|MINUTE_15&max=N
+// Requiere sesión (misma clave de .env; host demo/real según MODO).
+// Precios bid/ask -> se usa el punto medio. snapshotTimeUTC viene en UTC;
+// las velas 4H deben abrir en horas UTC múltiplos de 4 (= 18/22/02/06/10/14
+// Monterrey, UTC-6 todo el año); si no cuadran, se rechaza y el llamador
+// cae a TwelveData. PENDIENTE de validar con la cuenta demo de Mago:
+// alineación exacta de las velas 4H/semanales y el máximo de barras (max).
+const RESOLUCION = { '4h': 'HOUR_4', '1week': 'WEEK', '15min': 'MINUTE_15' };
+const DURACION_MS = { '4h': 4 * 3600e3, '1week': 7 * 24 * 3600e3, '15min': 15 * 60e3 };
+function tieneCredenciales() {
+  return Boolean(cfg.CAPITAL_API_KEY && cfg.CAPITAL_IDENTIFIER && cfg.CAPITAL_PASSWORD);
+}
+async function velas(intervalo = '4h', cantidad = 200) {
+  const headers = await sesion();
+  if (!headers) throw new Error('Capital.com sin credenciales en .env para velas');
+  const res = await fetch(
+    `${HOST}/api/v1/prices/${EPIC}?resolution=${RESOLUCION[intervalo]}&max=${cantidad}`,
+    { headers });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !Array.isArray(j.prices) || !j.prices.length) {
+    throw new Error(`Capital.com velas HTTP ${res.status}: ${JSON.stringify(j).slice(0, 160)}`);
+  }
+  const mid = p => (Number(p.bid) + Number(p.ask)) / 2;
+  const out = j.prices.map(p => {
+    const t = Date.parse(/Z$/.test(p.snapshotTimeUTC) ? p.snapshotTimeUTC : p.snapshotTimeUTC + 'Z');
+    return { t, o: mid(p.openPrice), h: mid(p.highPrice), l: mid(p.lowPrice),
+             c: mid(p.closePrice), cierre: t + DURACION_MS[intervalo] };
+  }).filter(c => Number.isFinite(c.t) && Number.isFinite(c.c)).sort((a, b) => a.t - b.t);
+  if (!out.length) throw new Error('Capital.com velas sin datos válidos');
+  if (intervalo === '4h' && out.some(c => new Date(c.t).getUTCHours() % 4 !== 0)) {
+    throw new Error('Capital.com velas 4H no alineadas a 18/22/02/06 Monterrey');
+  }
+  return out;
+}
+
+module.exports = { abrir, cerrar, sigueAbierta, velas, tieneCredenciales };

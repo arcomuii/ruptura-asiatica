@@ -75,8 +75,31 @@ node asiatico-auto.js --estado  # posiciones e historial guardados
 | `ACTIVAR_BITUNIX` / `ACTIVAR_CAPITAL` | `si` | Apaga un broker sin borrar claves. |
 | `PAUSAS_EURUSD` | `2026-12-31,2027-01-01` | Fechas Monterrey sin entrada EURUSD (fin de año; BTC sigue diario). Vacío = sin pausas. |
 | `CAPITAL_MIN_UNIDADES` | `100` | Mínimo EURUSD de Capital.com. Si tu riesgo da menos, **no abre** (no arriesga de más). |
-| `TWELVEDATA_API_KEY` | `demo` | Señal EURUSD. La demo alcanza para 2 chequeos/día. |
+| `FUENTE_VELAS_BTC` | `bitunix` | Velas BTC: `bitunix` (perpetuo, klines públicos sin clave) o `binance` (spot). |
+| `FUENTE_VELAS_EURUSD` | `capital` | Velas EURUSD: `capital` (broker, con la sesión de `.env`) o `twelvedata`. |
+| `TWELVEDATA_API_KEY` | `demo` | Respaldo EURUSD. La demo alcanza para 2 chequeos/día. |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | vacío | Avisos opcionales de apertura/cierre/error. |
+
+## Fuente de velas
+
+- **BTC `FUENTE_VELAS_BTC=bitunix`** (default): klines públicos del perpetuo
+  BTCUSDT en `fapi.bitunix.com/api/v1/futures/market/kline`, sin clave.
+  Verificado en vivo el 2026-12-29: las velas 4H abren en horas UTC
+  múltiplos de 4 (= 18:00/22:00/02:00/06:00 Monterrey) y la semanal existe
+  (`interval=1w`). Ojo: es perpetuo, no spot — ese día cerraba ~$14–28
+  abajo del spot de Binance, así que rango/entrada/SL/TP salen de Bitunix.
+  Con `=binance` usa el spot de Binance (la fuente del backtest).
+- **EURUSD `FUENTE_VELAS_EURUSD=capital`** (default): velas del propio
+  broker, `GET /api/v1/prices/EURUSD?resolution=HOUR_4|WEEK|MINUTE_15` con
+  la sesión de tu `.env` (host demo o real según `MODO`), precios bid/ask en
+  punto medio. La clave vive solo en tu servidor, nunca en el repo.
+  **Pendiente de validar con tu cuenta demo:** alineación exacta de las
+  velas 4H/semanales de Capital.com y el máximo de barras; si las 4H no
+  abren en 18/22/02/06 Monterrey, el código las rechaza y cae a TwelveData.
+- **Respaldo automático:** si la fuente elegida falla, no hay credenciales
+  (EURUSD) o trae datos viejos, se usa la alterna y queda registrado en el
+  log. Nunca se opera con velas viejas: la vela de ruptura debe haber
+  cerrado hace menos de 5 horas.
 
 Ejemplo de tamaño (riesgo $0.65, 5x): BTC SHORT entrada 46678, SL 48932 →
 cantidad teórica 0.000288 BTC, posición ≈ $13.44, margen ≈ $2.69. Bitunix
@@ -144,7 +167,7 @@ pm2 logs asiatico-auto     # confirma: "SOLO_SHORT=... SOLO_LONG=..."
 asiatico-auto.js        daemon + comandos (--una-vez, --estado, --simular)
 src/config.js           carga .env
 src/comun.js            tamaño, guardas, Telegram, hora Monterrey
-src/senal.js            detección de ruptura (Binance / TwelveData)
+src/senal.js            detección de ruptura (Bitunix/Binance, Capital/TwelveData)
 src/bitunix.js          órdenes Bitunix (firma doble SHA256, hedge mode)
 src/capital.js          órdenes Capital.com (demo/real según MODO)
 ecosystem.config.js     pm2

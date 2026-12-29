@@ -70,6 +70,22 @@ const permiteDireccion = dir => DIRECCION === 'AMBAS' || dir === DIRECCION;
 //   BAJISTA -> solo SHORT | ALCISTA -> solo LONG | MIXTA -> ambas.
 // DIRECCION_AUTO=false: mandan los interruptores manuales SOLO_SHORT/SOLO_LONG.
 const DIRECCION_AUTO = si('DIRECCION_AUTO', true);
+
+// --- Fuente de velas ---
+// FUENTE_VELAS_BTC=bitunix (default, perpetuo BTCUSDT, endpoint público sin
+// clave) | binance (spot). FUENTE_VELAS_EURUSD=capital (default, velas del
+// propio broker con la sesión de .env; sin credenciales o si falla, cae a
+// TwelveData) | twelvedata. Si la fuente elegida falla o trae datos viejos,
+// se usa la alterna y se registra en el log; nunca se opera con velas viejas.
+function fuenteVelas(k, opciones, def) {
+  const v = String(process.env[k] || def).trim().toLowerCase();
+  if (!opciones.includes(v)) {
+    throw new Error(`Configuración inválida: ${k}=${process.env[k]}. Usa ${opciones.join(' o ')}. No se opera.`);
+  }
+  return v;
+}
+const FUENTE_VELAS_BTC = fuenteVelas('FUENTE_VELAS_BTC', ['bitunix', 'binance'], 'bitunix');
+const FUENTE_VELAS_EURUSD = fuenteVelas('FUENTE_VELAS_EURUSD', ['capital', 'twelvedata'], 'capital');
 const permiteDireccionAuto = (dir, tendencia) =>
   tendencia === 'MIXTA' || (tendencia === 'BAJISTA' && dir === 'SHORT') ||
   (tendencia === 'ALCISTA' && dir === 'LONG');
@@ -99,6 +115,8 @@ module.exports = {
   DIRECCION_FUENTE,                       // de dónde salió la dirección
   permiteDireccion,                       // filtro manual de dirección
   DIRECCION_AUTO,                         // true = dirección por tendencia semanal
+  FUENTE_VELAS_BTC,                       // bitunix (default) | binance
+  FUENTE_VELAS_EURUSD,                    // capital (default) | twelvedata
   permiteDireccionAuto,                   // filtro automático (dir, tendencia)
   PAUSAS_EURUSD,                          // fechas YYYY-MM-DD sin entrada EURUSD
   APALANCAMIENTO: Math.round(num('APALANCAMIENTO', 5)),
