@@ -7,8 +7,9 @@
  * Reglas: rango = velas 18:00+22:00 Monterrey; ruptura al cierre de 02:00/06:00;
  * entrada a la apertura siguiente. EURUSD SL al punto medio (mín 1×ATR), BTC SL 2×ATR,
  * TP 1.5R, máx 1/día por instrumento, ninguna nueva con la anterior abierta.
- * Dirección manual en .env: SOLO_SHORT / SOLO_LONG (default solo SHORT;
- * ambos true = error al arrancar, no opera). MODO=demo por defecto.
+ * Dirección: automática por tendencia semanal (DIRECCION_AUTO=true, default):
+ * bajista solo SHORT, alcista solo LONG, mixta ambas. Con DIRECCION_AUTO=false
+ * mandan los interruptores manuales SOLO_SHORT / SOLO_LONG. MODO=demo default.
  *
  * Uso:
  *   node asiatico-auto.js                  -> daemon (pm2)
@@ -35,8 +36,8 @@ function cargarEstado() {
 function guardarEstado(est) { fs.writeFileSync(ESTADO_FILE, JSON.stringify(est, null, 2)); }
 
 const BROKERS = {
-  bitunix: { activo: () => cfg.ACTIVAR_BITUNIX, senal: senal.senalBtc, precio: senal.precioBtc, api: bitunix, diario: true },
-  capital: { activo: () => cfg.ACTIVAR_CAPITAL, senal: senal.senalEurusd, precio: senal.precioEurusd, api: capital, diario: false },
+  bitunix: { activo: () => cfg.ACTIVAR_BITUNIX, senal: senal.senalBtc, precio: senal.precioBtc, tendencia: senal.tendenciaBtc, api: bitunix, diario: true },
+  capital: { activo: () => cfg.ACTIVAR_CAPITAL, senal: senal.senalEurusd, precio: senal.precioEurusd, tendencia: senal.tendenciaEurusd, api: capital, diario: false },
 };
 
 async function chequeo(nombre, est) {
@@ -51,8 +52,18 @@ async function chequeo(nombre, est) {
 
   const { senal: s, motivo } = await b.senal();
   if (!s) { log(`${nombre}: ${motivo}.`); return; }
-  if (!cfg.permiteDireccion(s.dir)) {
-    log(`${nombre}: ruptura ${s.dir} suprimida por dirección (SOLO_SHORT=${cfg.SOLO_SHORT}, SOLO_LONG=${cfg.SOLO_LONG}). No consume el máximo del día.`);
+  if (cfg.DIRECCION_AUTO) {
+    let tendencia;
+    try { tendencia = (await b.tendencia()).label; }
+    catch (e) { log(`${nombre}: no se pudo leer la tendencia semanal (${e.message}); por seguridad no se opera.`); return; }
+    s.tendencia = tendencia;
+    if (!cfg.permiteDireccionAuto(s.dir, tendencia)) {
+      log(`${nombre}: ruptura ${s.dir} suprimida por tendencia semanal ${tendencia} (dirección automática). No consume el máximo del día.`);
+      return;
+    }
+    log(`${nombre}: tendencia semanal ${tendencia}, ruptura ${s.dir} permitida.`);
+  } else if (!cfg.permiteDireccion(s.dir)) {
+    log(`${nombre}: ruptura ${s.dir} suprimida por dirección manual (SOLO_SHORT=${cfg.SOLO_SHORT}, SOLO_LONG=${cfg.SOLO_LONG}). No consume el máximo del día.`);
     return;
   }
   const precio = await b.precio();
@@ -117,7 +128,7 @@ async function correrChequeos(est) {
 }
 
 async function daemon() {
-  log(`Asiático automático iniciado. MODO=${cfg.MODO} SOLO_SHORT=${cfg.SOLO_SHORT} SOLO_LONG=${cfg.SOLO_LONG} (dirección=${cfg.DIRECCION}, vía ${cfg.DIRECCION_FUENTE}) ` +
+  log(`Asiático automático iniciado. MODO=${cfg.MODO} DIRECCION_AUTO=${cfg.DIRECCION_AUTO} SOLO_SHORT=${cfg.SOLO_SHORT} SOLO_LONG=${cfg.SOLO_LONG} (dirección manual=${cfg.DIRECCION}, vía ${cfg.DIRECCION_FUENTE}) ` +
     `apalancamiento=${cfg.APALANCAMIENTO}x monto=${cfg.MONTO_MODO}` +
     (cfg.MONTO_MODO === 'riesgo' ? ` riesgo=$${cfg.RIESGO_USD}` : ` posición=$${cfg.MONTO_POSICION_USD} tope riesgo=$${cfg.RIESGO_MAX_USD}`) +
     ` | Bitunix=${cfg.ACTIVAR_BITUNIX ? 'sí' : 'no'} Capital=${cfg.ACTIVAR_CAPITAL ? 'sí' : 'no'}` +

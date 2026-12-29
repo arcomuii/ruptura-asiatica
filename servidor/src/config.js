@@ -64,6 +64,16 @@ if (swShort !== null || swLong !== null) {
 // ¿La dirección de una señal está permitida? Aplica igual a Bitunix y Capital.com.
 const permiteDireccion = dir => DIRECCION === 'AMBAS' || dir === DIRECCION;
 
+// --- Dirección AUTOMÁTICA por tendencia semanal (default) ---
+// DIRECCION_AUTO=true: la dirección permitida sale de la tendencia semanal
+// de cada instrumento (cierre semanal vs EMA20/EMA50 semanal):
+//   BAJISTA -> solo SHORT | ALCISTA -> solo LONG | MIXTA -> ambas.
+// DIRECCION_AUTO=false: mandan los interruptores manuales SOLO_SHORT/SOLO_LONG.
+const DIRECCION_AUTO = si('DIRECCION_AUTO', true);
+const permiteDireccionAuto = (dir, tendencia) =>
+  tendencia === 'MIXTA' || (tendencia === 'BAJISTA' && dir === 'SHORT') ||
+  (tendencia === 'ALCISTA' && dir === 'LONG');
+
 // --- Pausas EURUSD (feriados / fin de año) ---
 // PAUSAS_EURUSD=2026-12-31,2027-01-01  (fechas America/Monterrey, separadas por coma)
 // Esos días no se busca entrada EURUSD (BTC sigue diario). Si la variable no
@@ -87,7 +97,9 @@ module.exports = {
   SOLO_SHORT,                             // interruptor manual en .env
   SOLO_LONG,                              // interruptor manual en .env
   DIRECCION_FUENTE,                       // de dónde salió la dirección
-  permiteDireccion,                       // filtro de dirección (ambos brokers)
+  permiteDireccion,                       // filtro manual de dirección
+  DIRECCION_AUTO,                         // true = dirección por tendencia semanal
+  permiteDireccionAuto,                   // filtro automático (dir, tendencia)
   PAUSAS_EURUSD,                          // fechas YYYY-MM-DD sin entrada EURUSD
   APALANCAMIENTO: Math.round(num('APALANCAMIENTO', 5)),
   MONTO_MODO: String(process.env.MONTO_MODO || 'riesgo').toLowerCase() === 'posicion' ? 'posicion' : 'riesgo',

@@ -1,6 +1,6 @@
 # Ruptura asiática 4H
 
-Estrategia de ruptura del rango asiático en temporalidad 4H para **EURUSD** (forex spot) y **BTCUSDT** (spot/perpetuo), con scripts de señal/backtest, un ejecutor automático para servidor propio (Bitunix + Capital.com, demo por defecto) y plantilla de video vertical para Threads.
+Estrategia de ruptura del rango asiático en temporalidad 4H para **EURUSD** (forex spot) y **BTCUSDT** (spot/perpetuo), con scripts de señal/backtest y un ejecutor automático para servidor propio (Bitunix + Capital.com, demo por defecto).
 
 > ⚠️ Esto **no es recomendación de inversión**. Es un proyecto personal en validación forward. Los resultados de backtest son *in-sample* (la estrategia se eligió mirando esos mismos datos) y no garantizan resultados futuros. Opera solo con dinero que puedas perder.
 
@@ -14,7 +14,7 @@ Estrategia de ruptura del rango asiático en temporalidad 4H para **EURUSD** (fo
   - BTC: 2×ATR(14) 4H.
 - **Take profit:** 1.5R (1.5 veces el riesgo) en ambos.
 - **Límites:** máximo 1 operación al día por instrumento, ninguna nueva mientras la anterior siga abierta, cierre forzado a los 7 días.
-- **Filtro de dirección vigente:** solo SHORT (lectura de tendencia semanal bajista), configurable a solo LONG o ambas.
+- **Filtro de dirección automático por tendencia semanal:** cierre semanal vs EMA20/EMA50 semanal por instrumento — **bajista solo SHORT, alcista solo LONG, mixta ambas direcciones**. Reemplaza el filtro manual solo SHORT anterior; en el ejecutor se apaga con `DIRECCION_AUTO=false` y vuelven los interruptores manuales `SOLO_SHORT`/`SOLO_LONG`. Los scripts de señal exponen la tendencia con `--tendencia` y la incluyen en `DATOS_RUPTURA` con `--con-tendencia`.
 - EURUSD opera lunes a viernes, con pausas configurables en feriados; BTC opera todos los días.
 
 ## Backtest (lectura honesta)
@@ -31,7 +31,6 @@ Ambos positivos en entrenamiento y en el último año de validación, pero con p
 ```
 senales/        Scripts de señal y backtest (EURUSD TwelveData, BTC Binance)
 servidor/       Ejecutor automático para tu servidor (pm2, demo por defecto)
-video/          Plantilla de video vertical de ruptura para Threads
 herramientas/   Calculadora de riesgo (riesgo / posición / margen separados)
 ```
 
@@ -61,7 +60,8 @@ Detalle completo en [`servidor/README.md`](servidor/README.md).
 | Variable | Default | Qué hace |
 |---|---|---|
 | `MODO` | `demo` | `demo` = Capital.com demo y Bitunix simulado; `real` = dinero real |
-| `SOLO_SHORT` / `SOLO_LONG` | `true` / `false` | Dirección manual; ambos `true` bloquea el arranque |
+| `DIRECCION_AUTO` | `true` | Dirección por tendencia semanal (bajista SHORT, alcista LONG, mixta ambas) |
+| `SOLO_SHORT` / `SOLO_LONG` | `true` / `false` | Dirección manual con `DIRECCION_AUTO=false`; ambos `true` bloquea el arranque |
 | `APALANCAMIENTO` | `5` | Margen aislado en Bitunix |
 | `RIESGO_USD` | `0.65` | Pérdida si toca el SL; cantidad = riesgo ÷ distancia al SL |
 | `PAUSAS_EURUSD` | `2026-12-31,2027-01-01` | Fechas sin buscar entrada EURUSD (BTC sigue diario) |
@@ -72,3 +72,8 @@ Las claves de API viven únicamente en el `.env` de tu servidor: nunca en el có
 
 - Sin credenciales en el repo; `.gitignore` excluye `.env`, estados, logs y datos.
 - Guardas del ejecutor: sin credenciales no opera, máximo 1 operación/día, verifica posición abierta, re-verifica el precio antes de enviar y bloquea si el mínimo del broker obligaría a arriesgar más de lo configurado.
+
+## Novedades (2026-12-29)
+
+- Filtro de dirección automático por tendencia semanal en señales y ejecutor (antes solo SHORT manual).
+- Los videos de ruptura/resultado para redes se generan aparte y no forman parte de este repo.

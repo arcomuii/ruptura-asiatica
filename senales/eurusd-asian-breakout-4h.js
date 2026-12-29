@@ -123,7 +123,7 @@ function report(trades, label) {
 // hora de Londres aunque se pida UTC (verificado contra Dukascopy), asi que
 // se convierten desde Europe/London a epoch.
 function londonToEpochSec(dt) {
-  const [d, h] = dt.split(" ");
+  const [d, h = "00:00:00"] = dt.split(" "); // velas semanales: solo fecha
   const [y, mo, da] = d.split("-").map(Number);
   const [hh, mi, ss] = h.split(":").map(Number);
   let guess = Date.UTC(y, mo - 1, da, hh, mi, ss || 0);
@@ -161,6 +161,25 @@ async function fetchTwelveData(interval, outputsize) {
   throw lastErr;
 }
 
+// Tendencia semanal objetiva (para el video de Threads): ultimo cierre
+// semanal cerrado vs EMA20/EMA50 semanal (TwelveData EUR/USD).
+// ALCISTA si precio > EMA20 > EMA50; BAJISTA si precio < EMA20 < EMA50;
+// en cualquier otro caso MIXTA (no se fuerza una direccion).
+function emaLast(values, period) {
+  const k = 2 / (period + 1); let e = values[0];
+  for (let i = 1; i < values.length; i++) e = values[i] * k + e * (1 - k);
+  return e;
+}
+async function tendenciaSemanal() {
+  const rows = await fetchTwelveData("1week", 120);
+  const closes = rows.slice(0, -1).map((c) => c.c); // ultima = semana en curso
+  const price = closes[closes.length - 1];
+  const ema20 = emaLast(closes, 20), ema50 = emaLast(closes, 50);
+  const label = price > ema20 && ema20 > ema50 ? "ALCISTA"
+    : price < ema20 && ema20 < ema50 ? "BAJISTA" : "MIXTA";
+  return { label, timeframe: "semanal", price, ema20, ema50, source: "TwelveData EUR/USD" };
+}
+
 async function scan() {
   const nowSec = Math.floor(Date.now() / 1000);
   const candles = (await fetchTwelveData("4h", 500))
@@ -180,8 +199,10 @@ async function scan() {
     console.log(`SL ${sl.toFixed(5)} (${(sig.slDist / PIP).toFixed(1)} pips) | TP ${tp.toFixed(5)} (1.5R)`);
     const w = candles.slice(i - 2, i);
     const fmtH = (t) => String(localHour(t)).padStart(2, "0") + ":00";
+    // --con-tendencia solo lo piden las tareas de video, para no frenar el aviso.
+    const trend = process.argv.includes("--con-tendencia") ? await tendenciaSemanal() : undefined;
     console.log("DATOS_RUPTURA " + JSON.stringify({
-      instrument: "EURUSD", direction: sig.dir === 1 ? "LONG" : "SHORT",
+      instrument: "EURUSD", direction: sig.dir === 1 ? "LONG" : "SHORT", trend,
       rangeHigh: sig.hi, rangeLow: sig.lo,
       breakClose: last.c, breakTime: fmtH(last.t),
       candles: [...w, last].map((c) => ({ label: fmtH(c.t), o: c.o, h: c.h, l: c.l, c: c.c })),
@@ -205,7 +226,9 @@ async function posicionAbierta() {
   if (!st || !st.alerted_at || !st.direction) { console.log("SIN_ALERTA"); return; }
   const entryMs = Date.parse(st.alerted_at) - 10 * 60 * 1000; // apertura de la vela de entrada
   if (Date.now() - entryMs >= 7 * 24 * 3600 * 1000) {
-    console.log(`CERRADA TIEMPO ${st.direction} entrada ${st.entry} (7 dias, cierre forzado del backtest)`);
+    const rows = await fetchTwelveData("15min", 5);
+    const precio = rows.length ? rows[rows.length - 1].c.toFixed(5) : "?";
+    console.log(`CERRADA TIEMPO ${st.direction} entrada ${st.entry} precio ${precio} (7 dias, cierre forzado del backtest)`);
     return;
   }
   const rows = (await fetchTwelveData("15min", 1000))
@@ -222,7 +245,11 @@ async function posicionAbierta() {
   console.log(`ABIERTA ${st.direction} entrada ${st.entry} SL ${st.sl} TP ${st.tp} precio ${lastClose.toFixed(5)}`);
 }
 
-if (process.argv[2] === "--posicion-abierta") {
+if (process.argv[2] === "--tendencia") {
+  tendenciaSemanal()
+    .then((t) => console.log("TENDENCIA " + JSON.stringify(t)))
+    .catch((e) => { console.error("Error de tendencia:", e.message); process.exit(1); });
+} else if (process.argv[2] === "--posicion-abierta") {
   posicionAbierta().catch((e) => { console.error("Error revisando posicion:", e.message); process.exit(1); });
 } else if (process.argv[2] === "--backtest") {
   const file = process.argv[3];

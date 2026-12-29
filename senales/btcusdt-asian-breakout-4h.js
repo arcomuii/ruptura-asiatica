@@ -39,6 +39,25 @@ function atrSeries(candles, p = 14) {
   });
   return out;
 }
+// Tendencia semanal objetiva (para el video de Threads): ultimo cierre
+// semanal cerrado vs EMA20/EMA50 semanal (Binance BTCUSDT spot).
+// ALCISTA si precio > EMA20 > EMA50; BAJISTA si precio < EMA20 < EMA50;
+// en cualquier otro caso MIXTA (no se fuerza una direccion).
+function emaLast(values, period) {
+  const k = 2 / (period + 1); let e = values[0];
+  for (let i = 1; i < values.length; i++) e = values[i] * k + e * (1 - k);
+  return e;
+}
+async function tendenciaSemanal() {
+  const raw = await (await fetch(
+    'https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1w&limit=120')).json();
+  const closes = raw.filter(k => k[6] < Date.now()).map(k => +k[4]);
+  const price = closes[closes.length - 1];
+  const ema20 = emaLast(closes, 20), ema50 = emaLast(closes, 50);
+  const label = price > ema20 && ema20 > ema50 ? 'ALCISTA'
+    : price < ema20 && ema20 < ema50 ? 'BAJISTA' : 'MIXTA';
+  return { label, timeframe: 'semanal', price, ema20, ema50, source: 'Binance BTCUSDT spot' };
+}
 function localHour(t) {
   return Number(new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Monterrey', hour: 'numeric', hour12: false,
@@ -125,7 +144,9 @@ function report(trades, label) {
     catch { console.log('SIN_ALERTA'); return; }
     if (!st || !st.entryTime) { console.log('SIN_ALERTA'); return; }
     if (Date.now() - st.entryTime >= 42 * 4 * 3600 * 1000) {
-      console.log(`CERRADA TIEMPO ${st.direction} entrada ${st.entry} (7 dias)`); return;
+      const tick = await (await fetch(
+        'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT')).json();
+      console.log(`CERRADA TIEMPO ${st.direction} entrada ${st.entry} precio ${tick.price} (7 dias)`); return;
     }
     const raw15 = await (await fetch(
       'https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=1000&startTime=' + st.entryTime)).json();
@@ -139,6 +160,9 @@ function report(trades, label) {
     const lastClose = raw15.length ? +raw15[raw15.length - 1][4] : null;
     console.log(`ABIERTA ${st.direction} entrada ${st.entry} SL ${st.sl} TP ${st.tp} precio ${lastClose}`);
     return;
+  }
+  if (process.argv[2] === '--tendencia') {
+    console.log('TENDENCIA ' + JSON.stringify(await tendenciaSemanal())); return;
   }
   // Escaneo actual: ultima vela 4H cerrada de Binance
   const raw = await (await fetch(
@@ -155,8 +179,10 @@ function report(trades, label) {
     `SL ${(entry - dir * slDist).toFixed(2)} | TP ${(entry + dir * slDist * TP_R).toFixed(2)} (1.5R)`);
   const w = closed.slice(i - 2, i);
   const fmtH = t => String(localHour(t)).padStart(2, '0') + ':00';
+  // --con-tendencia solo lo piden las tareas de video, para no frenar el aviso.
+  const trend = process.argv.includes('--con-tendencia') ? await tendenciaSemanal() : undefined;
   console.log('DATOS_RUPTURA ' + JSON.stringify({
-    instrument: 'BTC', direction: dir === 1 ? 'LONG' : 'SHORT',
+    instrument: 'BTC', direction: dir === 1 ? 'LONG' : 'SHORT', trend,
     rangeHigh: Math.max(...w.map(x => x.h)), rangeLow: Math.min(...w.map(x => x.l)),
     breakClose: closed[i].c, breakTime: fmtH(closed[i].t),
     candles: [...w, closed[i]].map(c => ({ label: fmtH(c.t), o: c.o, h: c.h, l: c.l, c: c.c })),

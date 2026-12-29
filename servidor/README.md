@@ -11,7 +11,7 @@ permanente en **pm2**. Sin dependencias de npm (solo Node 18+).
 - BTC: SL 2×ATR, TP 1.5R, todos los días.
 - Máximo 1 operación al día por instrumento, ninguna nueva mientras la anterior
   siga abierta, cierre forzado a los 7 días.
-- **Dirección manual con dos interruptores en `.env`: `SOLO_SHORT` / `SOLO_LONG`**
+- **Dirección automática por tendencia semanal** (`DIRECCION_AUTO=true`, default): bajista solo SHORT, alcista solo LONG, mixta ambas (cierre semanal vs EMA20/EMA50). Con `DIRECCION_AUTO=false` mandan los interruptores manuales `SOLO_SHORT` / `SOLO_LONG`.
   (por defecto solo SHORT). Ver sección «Solo SHORT / Solo LONG».
 - **Modo por defecto: demo.** Capital.com va contra su cuenta demo; Bitunix
   (sin demo de futuros) solo simula y lo deja en el log. Dinero real solo con
@@ -32,7 +32,7 @@ cd asiatico-auto
 
 # 3) Crea tu configuración (claves SOLO aquí, en tu servidor)
 cp .env.example .env
-nano .env        # llena MODO, SOLO_SHORT/SOLO_LONG, apalancamiento, monto y claves
+nano .env        # llena MODO, DIRECCION_AUTO, apalancamiento, monto y claves
 
 # 4) Prueba sin enviar nada (simulación de tamaño)
 node asiatico-auto.js --simular bitunix SHORT 46678 48932 43296
@@ -64,7 +64,8 @@ node asiatico-auto.js --estado  # posiciones e historial guardados
 | Variable | Default | Qué hace |
 |---|---|---|
 | `MODO` | `demo` | `demo` = Capital demo + Bitunix simulado. `real` = dinero real. |
-| `SOLO_SHORT` / `SOLO_LONG` | `true` / `false` | Dirección manual (ver abajo). Ambos `true` = error, no opera. |
+| `DIRECCION_AUTO` | `true` | Dirección por tendencia semanal: bajista solo SHORT, alcista solo LONG, mixta ambas. |
+| `SOLO_SHORT` / `SOLO_LONG` | `true` / `false` | Dirección manual (solo con `DIRECCION_AUTO=false`). Ambos `true` = error, no opera. |
 | `DIRECCION` | — | Formato anterior (`SHORT`/`LONG`/`AMBAS`); solo se usa si no están los interruptores. |
 | `APALANCAMIENTO` | `5` | Bitunix (margen aislado). En Capital es de la cuenta. |
 | `MONTO_MODO` | `riesgo` | `riesgo` o `posicion`. |

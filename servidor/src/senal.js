@@ -98,4 +98,28 @@ async function senalEurusd() {
   return { senal: { instrumento: 'EURUSD', dir, entry, sl: entry - s * slDist, tp: entry + s * slDist * TP_R, rango: [lo, hi] } };
 }
 
-module.exports = { senalBtc, senalEurusd, precioBtc, precioEurusd, velasBtc, velasEurusd };
+// ---------- Tendencia semanal (dirección automática) ----------
+// Último cierre semanal cerrado vs EMA20/EMA50 semanal.
+// ALCISTA si precio > EMA20 > EMA50; BAJISTA si precio < EMA20 < EMA50; si no, MIXTA.
+function emaLast(values, period) {
+  const k = 2 / (period + 1); let e = values[0];
+  for (let i = 1; i < values.length; i++) e = values[i] * k + e * (1 - k);
+  return e;
+}
+function etiquetaTendencia(closes) {
+  const price = closes[closes.length - 1];
+  const ema20 = emaLast(closes, 20), ema50 = emaLast(closes, 50);
+  const label = price > ema20 && ema20 > ema50 ? 'ALCISTA'
+    : price < ema20 && ema20 < ema50 ? 'BAJISTA' : 'MIXTA';
+  return { label, timeframe: 'semanal', price, ema20, ema50 };
+}
+async function tendenciaBtc() {
+  const v = await velasBtc('1w', 120);
+  return { ...etiquetaTendencia(v.filter(c => c.cierre < Date.now()).map(c => c.c)), source: 'Binance BTCUSDT spot' };
+}
+async function tendenciaEurusd() {
+  const v = await velasEurusd('1week', 120);
+  return { ...etiquetaTendencia(v.slice(0, -1).map(c => c.c)), source: 'TwelveData EUR/USD' };
+}
+
+module.exports = { senalBtc, senalEurusd, precioBtc, precioEurusd, velasBtc, velasEurusd, tendenciaBtc, tendenciaEurusd, etiquetaTendencia };
