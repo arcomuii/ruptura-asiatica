@@ -31,6 +31,7 @@ unzip asiatico-auto.zip
 cd asiatico-auto
 
 # 3) Crea tu configuración (claves SOLO aquí, en tu servidor)
+#    Ojo: .env.example es archivo oculto (empieza con punto); míralo con: ls -a
 cp .env.example .env
 nano .env        # llena MODO, DIRECCION_AUTO, apalancamiento, monto y claves
 

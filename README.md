@@ -48,7 +48,8 @@ node senales/eurusd-asian-breakout-4h.js
 
 ```bash
 cd servidor
-cp .env.example .env        # llena tus claves SOLO en tu servidor
+ls -a                       # .env.example es archivo oculto (empieza con punto): no sale con ls normal
+cp .env.example .env        # llena tus claves SOLO en tu servidor; el .env real nunca va al repo
 node asiatico-auto.js --simular
 pm2 start ecosystem.config.js
 pm2 save && pm2 startup
