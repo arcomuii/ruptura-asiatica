@@ -7,6 +7,7 @@
 
 # Estado y logs locales
 *-state.json
+estado.json
 *.log
 logs/
 

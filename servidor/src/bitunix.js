@@ -46,12 +46,34 @@ async function posicionesAbiertas() {
   return list.filter(p => p.symbol === SYMBOL && Number(p.qty) > 0);
 }
 
+// Saldo de futuros en USDT para recalcular el riesgo (interés compuesto).
+// Solo lectura; sin claves devuelve null y el llamador usa el último valor
+// conocido o los fijos de .env. Capital = equity/balance total si viene;
+// si no, el disponible.
+async function saldo() {
+  if (!cfg.BITUNIX_API_KEY || !cfg.BITUNIX_API_SECRET) return null;
+  const cuenta = await request('/api/v1/futures/account', 'GET', null, { marginCoin: 'USDT' });
+  const capital = Number(cuenta?.equity ?? cuenta?.balance ?? cuenta?.available ?? NaN);
+  return Number.isFinite(capital) && capital > 0 ? capital : null;
+}
+
 // Abre la operación (o la simula en demo). Devuelve el registro para el estado.
-async function abrir(senal) {
+// tamano: valores de riesgo vigentes (recalculados según capital o fijos).
+async function abrir(senal, tamano = {}) {
   const prec = await precision();
-  const size = calcularTamano({ broker: 'bitunix', entry: senal.entry, sl: senal.sl, pasoDecimales: prec.base });
+  const size = calcularTamano({ broker: 'bitunix', entry: senal.entry, sl: senal.sl, pasoDecimales: prec.base, ...tamano });
   if (prec.min > 0 && size.qty < prec.min) {
-    throw new Error(`Bloqueado: cantidad ${size.qty} BTC debajo del mínimo ${prec.min} de Bitunix. No se abre.`);
+    // El candado puede permitir abrir con el mínimo del broker.
+    const riesgoMinimo = prec.min * Math.abs(senal.entry - senal.sl);
+    if (riesgoMinimo <= size.riesgoMaxUsd) {
+      size.qty = prec.min;
+      size.riesgoReal = riesgoMinimo;
+      size.nocional = size.qty * senal.entry;
+      size.margen = size.nocional / cfg.APALANCAMIENTO;
+    } else {
+      throw new Error(`Bloqueado: cantidad ${size.qty} BTC debajo del mínimo ${prec.min} de Bitunix; ` +
+        `el mínimo arriesgaría $${riesgoMinimo.toFixed(2)} y tu candado es $${size.riesgoMaxUsd.toFixed(2)}. No se abre.`);
+    }
   }
   const isLong = senal.dir === 'LONG';
   const slPx = redondearPrecio(senal.sl, prec.quote, isLong ? -1 : 1);
@@ -152,4 +174,4 @@ async function sigueAbierta(registro) {
   return abiertas.some(p => String(p.positionId) === String(registro.positionId));
 }
 
-module.exports = { abrir, cerrar, sigueAbierta, precision };
+module.exports = { abrir, cerrar, sigueAbierta, precision, saldo };

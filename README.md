@@ -65,7 +65,8 @@ Detalle completo en [`servidor/README.md`](servidor/README.md).
 | `DIRECCION_AUTO` | `true` | Dirección por tendencia semanal (bajista SHORT, alcista LONG, mixta ambas) |
 | `SOLO_SHORT` / `SOLO_LONG` | `true` / `false` | Dirección manual con `DIRECCION_AUTO=false`; ambos `true` bloquea el arranque |
 | `APALANCAMIENTO` | `5` | Margen aislado en Bitunix |
-| `RIESGO_USD` | `0.65` | Pérdida si toca el SL; cantidad = riesgo ÷ distancia al SL |
+| `RIESGO_USD` | `0.90` | Pérdida si toca el SL; cantidad = riesgo ÷ distancia al SL (respaldo si `RIESGO_PCT` no lee el saldo) |
+| `RIESGO_PCT` | `0.7` | Interés compuesto controlado: riesgo = % del capital real del broker, recalculado al arrancar, antes de abrir y tras cada cierre; candado = riesgo × `RIESGO_MAX_FACTOR` (1.67), techo duro 1% del capital. Vacío = valores fijos |
 | `PAUSAS_EURUSD` | `2026-12-31,2027-01-01` | Fechas sin buscar entrada EURUSD (BTC sigue diario) |
 | `FUENTE_VELAS_BTC` | `bitunix` | `bitunix` (perpetuo, sin clave) o `binance` (spot); respaldo automático |
 | `FUENTE_VELAS_EURUSD` | `capital` | `capital` (broker, sesión de `.env`) o `twelvedata`; sin credenciales cae a TwelveData |
@@ -76,6 +77,10 @@ Las claves de API viven únicamente en el `.env` de tu servidor: nunca en el có
 
 - Sin credenciales en el repo; `.gitignore` excluye `.env`, estados, logs y datos.
 - Guardas del ejecutor: sin credenciales no opera, máximo 1 operación/día, verifica posición abierta, re-verifica el precio antes de enviar y bloquea si el mínimo del broker obligaría a arriesgar más de lo configurado.
+
+## Novedades (2026-12-30)
+
+- **Interés compuesto controlado** en el ejecutor: con `RIESGO_PCT=0.7`, tras cada cierre (y al arrancar / antes de abrir) el riesgo se recalcula según el saldo real de Bitunix/Capital.com. Ejemplo: capital $125.37 → riesgo $0.88, candado $1.47. Techo duro 1% del capital, piso $0.30, y si el saldo no se puede leer usa el último valor conocido o los fijos de `.env`.
 
 ## Novedades (2026-12-29)
 

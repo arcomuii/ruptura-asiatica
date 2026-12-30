@@ -31,8 +31,8 @@ unzip asiatico-auto.zip
 cd asiatico-auto
 
 # 3) Crea tu configuración (claves SOLO aquí, en tu servidor)
-#    Ojo: .env.example es archivo oculto (empieza con punto); míralo con: ls -a
 cp .env.example .env
+#    Ojo: .env.example es archivo oculto (empieza con punto); míralo con: ls -a
 nano .env        # llena MODO, DIRECCION_AUTO, apalancamiento, monto y claves
 
 # 4) Prueba sin enviar nada (simulación de tamaño)
@@ -70,9 +70,13 @@ node asiatico-auto.js --estado  # posiciones e historial guardados
 | `DIRECCION` | — | Formato anterior (`SHORT`/`LONG`/`AMBAS`); solo se usa si no están los interruptores. |
 | `APALANCAMIENTO` | `5` | Bitunix (margen aislado). En Capital es de la cuenta. |
 | `MONTO_MODO` | `riesgo` | `riesgo` o `posicion`. |
-| `RIESGO_USD` | `0.65` | Pérdida si toca el SL (modo riesgo). Cantidad = riesgo ÷ distancia al SL. |
-| `MONTO_POSICION_USD` | `25` | Posición fija (modo posicion). |
-| `RIESGO_MAX_USD` | `1.30` | Tope de pérdida en modo posicion; si se pasa, no abre. |
+| `RIESGO_USD` | `0.90` | Pérdida si toca el SL (modo riesgo). Cantidad = riesgo ÷ distancia al SL. Respaldo si `RIESGO_PCT` no puede leer el saldo. |
+| `MONTO_POSICION_USD` | `50` | Posición fija (modo posicion), salvo `MONTO_POSICION_PCT`. |
+| `RIESGO_MAX_USD` | `1.5` | Candado: máximo aceptable si el mínimo del broker obliga a arriesgar más; arriba de eso no abre. |
+| `RIESGO_PCT` | `0.7` | Interés compuesto: riesgo = % del capital real, recalculado al arrancar, antes de abrir y tras cada cierre. Vacío = valores fijos. |
+| `RIESGO_MAX_FACTOR` | `1.67` | Candado = riesgo recalculado × factor (1.5/0.90). |
+| `RIESGO_MIN_USD` / `RIESGO_TECHO_PCT` | `0.30` / `1` | Piso del riesgo y techo duro: nunca más del 1% del capital por operación. |
+| `MONTO_POSICION_PCT` | vacío | Si se define, la posición (modo posicion) también es % del capital. |
 | `ACTIVAR_BITUNIX` / `ACTIVAR_CAPITAL` | `si` | Apaga un broker sin borrar claves. |
 | `PAUSAS_EURUSD` | `2026-12-31,2027-01-01` | Fechas Monterrey sin entrada EURUSD (fin de año; BTC sigue diario). Vacío = sin pausas. |
 | `CAPITAL_MIN_UNIDADES` | `100` | Mínimo EURUSD de Capital.com. Si tu riesgo da menos, **no abre** (no arriesga de más). |
@@ -80,6 +84,45 @@ node asiatico-auto.js --estado  # posiciones e historial guardados
 | `FUENTE_VELAS_EURUSD` | `capital` | Velas EURUSD: `capital` (broker, con la sesión de `.env`) o `twelvedata`. |
 | `TWELVEDATA_API_KEY` | `demo` | Respaldo EURUSD. La demo alcanza para 2 chequeos/día. |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | vacío | Avisos opcionales de apertura/cierre/error. |
+
+## Interés compuesto controlado (riesgo según capital)
+
+Con `RIESGO_PCT` definido en `.env`, el riesgo deja de ser un monto fijo y
+pasa a ser un **porcentaje de tu capital real**, recalculado automáticamente
+**al arrancar, antes de abrir y tras cada cierre** (TP, SL o 7 días),
+leyendo el saldo del broker de esa operación (Bitunix futuros / Capital.com):
+
+```
+RIESGO_USD     = capital × RIESGO_PCT%        ej. 125.37 × 0.7% = $0.88
+RIESGO_MAX_USD = RIESGO_USD × RIESGO_MAX_FACTOR   ej. 0.88 × 1.67 = $1.47
+```
+
+Con la configuración base `MONTO_MODO=riesgo`, `RIESGO_USD=0.90`,
+`MONTO_POSICION_USD=50`, `RIESGO_MAX_USD=1.5` y capital de **$125.37 en
+Bitunix**: riesgo **$0.88** por operación y candado **$1.47**. Si cierra en
+TP (+1.5R ≈ +$1.32, capital ≈ $126.69) el siguiente riesgo sube a $0.89;
+si cierra en SL, baja solo. Cada recálculo queda en el log (y en el aviso
+Telegram de cierre).
+
+Guardas:
+
+- **Techo duro `RIESGO_TECHO_PCT=1`**: nunca más del 1% del capital por
+  operación, aunque `RIESGO_PCT` diga otra cosa.
+- **Piso `RIESGO_MIN_USD=0.30`**: el riesgo recalculado no baja de ahí
+  (salvo que el techo del 1% sea menor, manda el techo).
+- **Candado**: si el mínimo del broker obliga a arriesgar más que el riesgo
+  objetivo pero no más que `RIESGO_MAX_USD`, abre con el mínimo; arriba del
+  candado, no abre.
+- **Saldo ilegible** (sin claves, demo sin sesión, error de red): usa el
+  último valor conocido guardado en `estado.json` o los fijos de `.env`.
+  Nunca truena ni opera con valores absurdos.
+- `MONTO_POSICION_PCT` (opcional): en modo `posicion`, la posición también
+  se recalcula como % del capital; sin definir, queda `MONTO_POSICION_USD`.
+- Sin `RIESGO_PCT` (o vacío): comportamiento anterior, valores fijos.
+
+Pruebas en simulación, sin claves ni órdenes: `node test-riesgo.js`
+(cierre con ganancia/pérdida recalcula, saldo ilegible cae al fijo, techo y
+piso respetados, candado con mínimo del broker).
 
 ## Fuente de velas
 
@@ -168,6 +211,8 @@ pm2 logs asiatico-auto     # confirma: "SOLO_SHORT=... SOLO_LONG=..."
 asiatico-auto.js        daemon + comandos (--una-vez, --estado, --simular)
 src/config.js           carga .env
 src/comun.js            tamaño, guardas, Telegram, hora Monterrey
+src/riesgo.js           interés compuesto: riesgo según capital real
+test-riesgo.js          pruebas del recálculo en simulación
 src/senal.js            detección de ruptura (Bitunix/Binance, Capital/TwelveData)
 src/bitunix.js          órdenes Bitunix (firma doble SHA256, hedge mode)
 src/capital.js          órdenes Capital.com (demo/real según MODO)

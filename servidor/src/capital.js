@@ -24,8 +24,30 @@ async function posiciones(headers) {
   return (j.positions || []).filter(p => p.market?.epic === EPIC);
 }
 
-async function abrir(senal) {
-  const size = calcularTamano({ broker: 'capital', entry: senal.entry, sl: senal.sl });
+// Saldo de la cuenta (USD) para recalcular el riesgo (interés compuesto).
+// GET /api/v1/accounts con la sesión de .env (demo o real según MODO).
+// Sin credenciales, o si la cuenta no está en USD, devuelve null y el
+// llamador usa el último valor conocido o los fijos de .env.
+async function saldo() {
+  const headers = await sesion();
+  if (!headers) return null;
+  const res = await fetch(`${HOST}/api/v1/accounts`, { headers });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !Array.isArray(j.accounts) || !j.accounts.length) {
+    throw new Error(`Capital.com cuentas HTTP ${res.status}: ${JSON.stringify(j).slice(0, 160)}`);
+  }
+  const cuenta = j.accounts.find(a => a.preferred) || j.accounts[0];
+  if (cuenta.currency && cuenta.currency !== 'USD') {
+    log(`Capital.com: cuenta en ${cuenta.currency}, no USD; no se usa para recalcular riesgo.`);
+    return null;
+  }
+  const capital = Number(cuenta.balance?.balance ?? cuenta.balance ?? NaN);
+  return Number.isFinite(capital) && capital > 0 ? capital : null;
+}
+
+// tamano: valores de riesgo vigentes (recalculados según capital o fijos).
+async function abrir(senal, tamano = {}) {
+  const size = calcularTamano({ broker: 'capital', entry: senal.entry, sl: senal.sl, ...tamano });
   const registro = {
     broker: 'capital', instrumento: EPIC, dir: senal.dir,
     entry: senal.entry, sl: senal.sl, tp: senal.tp, qty: size.qty,
@@ -110,4 +132,4 @@ async function velas(intervalo = '4h', cantidad = 200) {
   return out;
 }
 
-module.exports = { abrir, cerrar, sigueAbierta, velas, tieneCredenciales };
+module.exports = { abrir, cerrar, sigueAbierta, velas, tieneCredenciales, saldo };

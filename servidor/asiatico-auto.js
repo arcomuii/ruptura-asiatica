@@ -10,6 +10,9 @@
  * Dirección: automática por tendencia semanal (DIRECCION_AUTO=true, default):
  * bajista solo SHORT, alcista solo LONG, mixta ambas. Con DIRECCION_AUTO=false
  * mandan los interruptores manuales SOLO_SHORT / SOLO_LONG. MODO=demo default.
+ * Riesgo: con RIESGO_PCT en .env se recalcula según el capital real del
+ * broker al arrancar, antes de abrir y tras cada cierre (interés compuesto
+ * controlado, techo 1% del capital). Sin RIESGO_PCT, valores fijos.
  *
  * Uso:
  *   node asiatico-auto.js                  -> daemon (pm2)
@@ -27,6 +30,7 @@ const { log, diaMty, horaMty, diaSemanaMty, telegram, precioVigente, calcularTam
 const senal = require('./src/senal');
 const bitunix = require('./src/bitunix');
 const capital = require('./src/capital');
+const riesgo = require('./src/riesgo');
 
 const ESTADO_FILE = path.join(cfg.RAIZ, 'estado.json');
 function cargarEstado() {
@@ -39,6 +43,14 @@ const BROKERS = {
   bitunix: { activo: () => cfg.ACTIVAR_BITUNIX, senal: senal.senalBtc, precio: senal.precioBtc, tendencia: senal.tendenciaBtc, api: bitunix, diario: true },
   capital: { activo: () => cfg.ACTIVAR_CAPITAL, senal: senal.senalEurusd, precio: senal.precioEurusd, tendencia: senal.tendenciaEurusd, api: capital, diario: false },
 };
+
+// Recalcula el riesgo según el capital real (si RIESGO_PCT está activo) y
+// persiste el último valor conocido. Devuelve los valores para el tamaño.
+async function recalcularRiesgo(nombre, est, motivo) {
+  const v = await riesgo.recalcular(nombre, est, () => BROKERS[nombre].api.saldo(), motivo);
+  if (cfg.RIESGO_PCT) guardarEstado(est);
+  return { riesgoUsd: v.riesgoUsd, riesgoMaxUsd: v.riesgoMaxUsd, montoPosicionUsd: v.montoPosicionUsd };
+}
 
 async function chequeo(nombre, est) {
   const b = BROKERS[nombre];
@@ -72,8 +84,9 @@ async function chequeo(nombre, est) {
     return;
   }
   log(`${nombre}: RUPTURA ${s.dir} confirmada. Abriendo en modo ${cfg.MODO}...`);
+  const tamano = await recalcularRiesgo(nombre, est, 'antes de abrir');
   try {
-    const registro = await b.api.abrir(s);
+    const registro = await b.api.abrir(s, tamano);
     est.posiciones[nombre] = { ...registro, estado: 'abierta', dia: hoy };
     guardarEstado(est);
     await telegram(`📈 Asiático 4H (${cfg.MODO}${registro.simulada ? ', simulación' : ''}): ${s.instrumento} ${s.dir} ~${s.entry} | SL ${registro.sl} | TP ${registro.tp} (1.5R) | pérdida si toca SL $${registro.riesgo}`);
@@ -112,7 +125,10 @@ async function vigilarCierres(est) {
         est.historial.push({ ...pos, estado: 'cerrada', cierre: cerrada, cerradaEn: Date.now() });
         delete est.posiciones[nombre];
         guardarEstado(est);
-        await telegram(`🔔 Asiático 4H (${cfg.MODO}): ${pos.instrumento} ${pos.dir} cerrada (${cerrada}).`);
+        // Interés compuesto: tras cada cierre, riesgo según el capital nuevo.
+        const tamano = await recalcularRiesgo(nombre, est, 'cierre');
+        await telegram(`🔔 Asiático 4H (${cfg.MODO}): ${pos.instrumento} ${pos.dir} cerrada (${cerrada}).` +
+          (cfg.RIESGO_PCT ? ` Riesgo recalculado: $${tamano.riesgoUsd.toFixed(2)} por operación, candado $${tamano.riesgoMaxUsd.toFixed(2)}.` : ''));
       }
     } catch (e) {
       log(`${nombre}: error vigilando cierre: ${e.message}`);
@@ -130,12 +146,16 @@ async function correrChequeos(est) {
 async function daemon() {
   log(`Asiático automático iniciado. MODO=${cfg.MODO} DIRECCION_AUTO=${cfg.DIRECCION_AUTO} SOLO_SHORT=${cfg.SOLO_SHORT} SOLO_LONG=${cfg.SOLO_LONG} (dirección manual=${cfg.DIRECCION}, vía ${cfg.DIRECCION_FUENTE}) ` +
     `apalancamiento=${cfg.APALANCAMIENTO}x monto=${cfg.MONTO_MODO}` +
-    (cfg.MONTO_MODO === 'riesgo' ? ` riesgo=$${cfg.RIESGO_USD}` : ` posición=$${cfg.MONTO_POSICION_USD} tope riesgo=$${cfg.RIESGO_MAX_USD}`) +
+    (cfg.RIESGO_PCT ? ` riesgo=${cfg.RIESGO_PCT}% del capital (recalcula al arrancar/antes de abrir/tras cierre, techo ${cfg.RIESGO_TECHO_PCT}%, piso $${cfg.RIESGO_MIN_USD}, candado ×${cfg.RIESGO_MAX_FACTOR})`
+      : cfg.MONTO_MODO === 'riesgo' ? ` riesgo=$${cfg.RIESGO_USD}` : ` posición=$${cfg.MONTO_POSICION_USD} tope riesgo=$${cfg.RIESGO_MAX_USD}`) +
     ` | Bitunix=${cfg.ACTIVAR_BITUNIX ? 'sí' : 'no'} Capital=${cfg.ACTIVAR_CAPITAL ? 'sí' : 'no'}` +
     ` | pausas EURUSD=${cfg.PAUSAS_EURUSD.join(',') || 'ninguna'}` +
     ` | velas BTC=${cfg.FUENTE_VELAS_BTC} EURUSD=${cfg.FUENTE_VELAS_EURUSD}`);
   if (cfg.MODO === 'real') log('⚠️ MODO=real: las órdenes van con dinero real.');
   const est = cargarEstado();
+  for (const nombre of Object.keys(BROKERS)) {
+    if (BROKERS[nombre].activo()) await recalcularRiesgo(nombre, est, 'arranque');
+  }
   let ultimoVigilancia = 0;
   for (;;) {
     const { h, m } = horaMty();
@@ -166,17 +186,21 @@ async function simular() {
   if (!ok) { console.error(`Niveles incoherentes para ${dir}: entrada ${e}, SL ${s}, TP ${t}.`); process.exit(2); }
   if (!cfg.permiteDireccion(dir)) log(`OJO: con SOLO_SHORT=${cfg.SOLO_SHORT} y SOLO_LONG=${cfg.SOLO_LONG}, una señal ${dir} real quedaría suprimida por dirección. Esto es solo el cálculo de tamaño.`);
   const senalSim = { instrumento: broker === 'bitunix' ? 'BTCUSDT' : 'EURUSD', dir, entry: e, sl: s, tp: t };
+  // Valores vigentes: si RIESGO_PCT está activo, intenta leer el saldo real;
+  // sin saldo usa el último conocido o los fijos (sin enviar ninguna orden).
+  const estSim = cargarEstado();
+  const tamano = await recalcularRiesgo(broker, estSim, 'simulación');
   // En simulación nunca se envía: se fuerza el camino demo sin credenciales.
   const registro = broker === 'bitunix'
     ? await (async () => { const prec = await bitunix.precision().catch(() => ({ base: 6, quote: 2 }));
-        const size = calcularTamano({ broker, entry: e, sl: s, pasoDecimales: prec.base });
-        const teorica = cfg.MONTO_MODO === 'riesgo' ? cfg.RIESGO_USD / Math.abs(e - s) : cfg.MONTO_POSICION_USD / e;
+        const size = calcularTamano({ broker, entry: e, sl: s, pasoDecimales: prec.base, ...tamano });
+        const teorica = cfg.MONTO_MODO === 'riesgo' ? tamano.riesgoUsd / Math.abs(e - s) : tamano.montoPosicionUsd / e;
         log(`Bitunix ${dir} ~${e} | SL ${s} | TP ${t} (1.5R)`);
         log(`Cantidad teórica: ${teorica.toFixed(6)} BTC | posición $${(teorica * e).toFixed(2)} | margen aprox $${(teorica * e / cfg.APALANCAMIENTO).toFixed(2)} a ${cfg.APALANCAMIENTO}x`);
         log(`Cantidad ejecutable: ${size.qty} BTC (Bitunix acepta pasos de ${Math.pow(10, -prec.base)} BTC; se redondea hacia abajo, nunca arriesga de más) | posición $${size.nocional.toFixed(2)} | margen aprox $${size.margen.toFixed(2)} | pérdida si toca SL $${size.riesgoReal.toFixed(2)}`);
         log('SIMULACIÓN: no se envió ninguna orden.');
         return size; })()
-    : await (async () => { const size = calcularTamano({ broker, entry: e, sl: s });
+    : await (async () => { const size = calcularTamano({ broker, entry: e, sl: s, ...tamano });
         log(`Capital.com EURUSD ${dir} ~${e} | SL ${s} | TP ${t} (1.5R) | ${size.qty} unidades | posición $${size.nocional.toFixed(2)} | pérdida si toca SL $${size.riesgoReal.toFixed(2)}`);
         log('SIMULACIÓN: no se envió ninguna orden.');
         return size; })();
@@ -190,6 +214,9 @@ async function simular() {
   if (arg === '--una-vez') {
     log(`Chequeo manual (--una-vez). MODO=${cfg.MODO} SOLO_SHORT=${cfg.SOLO_SHORT} SOLO_LONG=${cfg.SOLO_LONG} (dirección=${cfg.DIRECCION}).`);
     const est = cargarEstado();
+    for (const nombre of Object.keys(BROKERS)) {
+      if (BROKERS[nombre].activo()) await recalcularRiesgo(nombre, est, 'arranque');
+    }
     await vigilarCierres(est);
     await correrChequeos(est);
     return;

@@ -106,6 +106,35 @@ const PAUSAS_EURUSD = (() => {
   return fechas;
 })();
 
+// --- Interés compuesto controlado (riesgo según capital real) ---
+// RIESGO_PCT definido -> manda sobre RIESGO_USD fijo: en cada arranque, antes
+// de abrir y tras cada cierre se lee el saldo real del broker y se recalcula
+//   RIESGO_USD = capital × RIESGO_PCT%  (ej. 125.37 × 0.7% = $0.88)
+//   RIESGO_MAX_USD = RIESGO_USD × RIESGO_MAX_FACTOR (default 1.67, la razón
+//   1.5/0.90 de la configuración base; ej. 0.88 × 1.67 = $1.47)
+// Guardas: piso RIESGO_MIN_USD (default $0.30) y techo duro RIESGO_TECHO_PCT
+// (default 1% del capital): nunca más del techo por operación, aunque
+// RIESGO_PCT diga otra cosa; el techo gana incluso sobre el piso.
+// MONTO_POSICION_PCT (opcional): si está definido, MONTO_POSICION_USD también
+// se recalcula como % del capital; si no, queda el fijo.
+// Sin RIESGO_PCT en .env (o vacío), comportamiento anterior: valores fijos.
+function pctOpcional(k, max) {
+  if (!(k in process.env) || String(process.env[k]).trim() === '') return null;
+  const v = Number(process.env[k]);
+  if (!Number.isFinite(v) || v <= 0 || v > max) {
+    throw new Error(`Configuración inválida: ${k}=${process.env[k]}. Usa un porcentaje entre 0 y ${max} (ej. 0.7). No se opera.`);
+  }
+  return v;
+}
+const RIESGO_PCT = pctOpcional('RIESGO_PCT', 5);
+const MONTO_POSICION_PCT = pctOpcional('MONTO_POSICION_PCT', 200);
+const RIESGO_MAX_FACTOR = num('RIESGO_MAX_FACTOR', 1.67);
+const RIESGO_MIN_USD = num('RIESGO_MIN_USD', 0.30);
+const RIESGO_TECHO_PCT = (() => {
+  const v = pctOpcional('RIESGO_TECHO_PCT', 5);
+  return v === null ? 1 : v;
+})();
+
 module.exports = {
   RAIZ,
   MODO,                                   // demo (default) | real
@@ -124,6 +153,11 @@ module.exports = {
   RIESGO_USD: num('RIESGO_USD', 0.65),    // pérdida si toca el SL
   MONTO_POSICION_USD: num('MONTO_POSICION_USD', 25),
   RIESGO_MAX_USD: num('RIESGO_MAX_USD', 1.30), // tope en modo posicion / bloqueo por mínimo
+  RIESGO_PCT,                             // % del capital por operación (null = fijo)
+  RIESGO_MAX_FACTOR,                      // candado = riesgo × factor (default 1.67)
+  RIESGO_MIN_USD,                         // piso del riesgo recalculado (default 0.30)
+  RIESGO_TECHO_PCT,                       // techo duro % capital (default 1)
+  MONTO_POSICION_PCT,                     // % capital para posición (null = fijo)
   ACTIVAR_BITUNIX: si('ACTIVAR_BITUNIX', true),
   ACTIVAR_CAPITAL: si('ACTIVAR_CAPITAL', true),
   CAPITAL_MIN_UNIDADES: Math.round(num('CAPITAL_MIN_UNIDADES', 100)),

@@ -51,23 +51,36 @@ function atrSeries(candles, p = 14) {
 
 // Tamaño de posición. Nunca redondea hacia arriba.
 // broker: 'bitunix' (qty BTC, paso = decimales base) | 'capital' (unidades enteras)
-function calcularTamano({ broker, entry, sl, pasoDecimales = 6 }) {
+// riesgoUsd / riesgoMaxUsd / montoPosicionUsd: valores vigentes (recalculados
+// según capital si RIESGO_PCT está activo; por defecto los fijos de .env).
+// Candado: si el mínimo del broker obliga a arriesgar más que el riesgo
+// objetivo pero no más que riesgoMaxUsd, se abre con el mínimo; si ni el
+// candado alcanza, se bloquea y no se abre.
+function calcularTamano({ broker, entry, sl, pasoDecimales = 6,
+  riesgoUsd = cfg.RIESGO_USD, riesgoMaxUsd = cfg.RIESGO_MAX_USD,
+  montoPosicionUsd = cfg.MONTO_POSICION_USD }) {
   const slDist = Math.abs(entry - sl);
   if (!(slDist > 0)) throw new Error('Distancia al SL inválida.');
   let qtyRaw, riesgoObjetivo;
   if (cfg.MONTO_MODO === 'posicion') {
-    qtyRaw = cfg.MONTO_POSICION_USD / entry;
-    riesgoObjetivo = cfg.RIESGO_MAX_USD;
+    qtyRaw = montoPosicionUsd / entry;
+    riesgoObjetivo = riesgoMaxUsd;
   } else {
-    qtyRaw = cfg.RIESGO_USD / slDist;
-    riesgoObjetivo = cfg.RIESGO_USD;
+    qtyRaw = riesgoUsd / slDist;
+    riesgoObjetivo = riesgoUsd;
   }
   let qty;
   if (broker === 'capital') {
     qty = Math.floor(qtyRaw);
     if (qty < cfg.CAPITAL_MIN_UNIDADES) {
-      throw new Error(`Bloqueado: salen ${qty} unidades, debajo del mínimo ${cfg.CAPITAL_MIN_UNIDADES} de Capital.com. ` +
-        `El mínimo arriesgaría $${(cfg.CAPITAL_MIN_UNIDADES * slDist).toFixed(2)} y tu tope es $${riesgoObjetivo.toFixed(2)}. No se abre.`);
+      const riesgoMinimo = cfg.CAPITAL_MIN_UNIDADES * slDist;
+      if (riesgoMinimo <= riesgoMaxUsd) {
+        qty = cfg.CAPITAL_MIN_UNIDADES; // el candado lo permite
+      } else {
+        throw new Error(`Bloqueado: salen ${qty} unidades, debajo del mínimo ${cfg.CAPITAL_MIN_UNIDADES} de Capital.com. ` +
+          `El mínimo arriesgaría $${riesgoMinimo.toFixed(2)} y tu candado es $${riesgoMaxUsd.toFixed(2)} ` +
+          `(riesgo objetivo $${riesgoObjetivo.toFixed(2)}). No se abre.`);
+      }
     }
   } else {
     const m = Math.pow(10, pasoDecimales);
@@ -75,12 +88,12 @@ function calcularTamano({ broker, entry, sl, pasoDecimales = 6 }) {
     if (!(qty > 0)) throw new Error('Bloqueado: cantidad BTC redondeada a 0 con el paso del par. No se abre.');
   }
   const riesgoReal = qty * slDist;
-  if (cfg.MONTO_MODO === 'posicion' && riesgoReal > cfg.RIESGO_MAX_USD) {
-    throw new Error(`Bloqueado: la posición de $${cfg.MONTO_POSICION_USD} arriesgaría $${riesgoReal.toFixed(2)} ` +
-      `si toca el SL, arriba de tu tope $${cfg.RIESGO_MAX_USD.toFixed(2)}. No se abre.`);
+  if (cfg.MONTO_MODO === 'posicion' && riesgoReal > riesgoMaxUsd) {
+    throw new Error(`Bloqueado: la posición de $${montoPosicionUsd} arriesgaría $${riesgoReal.toFixed(2)} ` +
+      `si toca el SL, arriba de tu candado $${riesgoMaxUsd.toFixed(2)}. No se abre.`);
   }
   const nocional = qty * entry;
-  return { qty, slDist, riesgoReal, nocional, margen: nocional / cfg.APALANCAMIENTO };
+  return { qty, slDist, riesgoReal, riesgoMaxUsd, nocional, margen: nocional / cfg.APALANCAMIENTO };
 }
 
 // Guarda de precio vigente: no abrir si ya pasó TP/SL o se alejó >1R de la entrada.
