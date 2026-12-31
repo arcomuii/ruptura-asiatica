@@ -26,7 +26,7 @@ const path = require('path');
 let cfg;
 try { cfg = require('./src/config'); }
 catch (e) { console.error('ERROR de configuración:', e.message); process.exit(1); }
-const { log, diaMty, horaMty, diaSemanaMty, telegram, precioVigente, calcularTamano } = require('./src/comun');
+const { log, diaMty, horaMty, diaSemanaMty, telegram, precioVigente, calcularTamano, validarNiveles } = require('./src/comun');
 const senal = require('./src/senal');
 const bitunix = require('./src/bitunix');
 const capital = require('./src/capital');
@@ -78,9 +78,11 @@ async function chequeo(nombre, est) {
     log(`${nombre}: ruptura ${s.dir} suprimida por dirección manual (SOLO_SHORT=${cfg.SOLO_SHORT}, SOLO_LONG=${cfg.SOLO_LONG}). No consume el máximo del día.`);
     return;
   }
+  try { validarNiveles(s.dir, s.entry, s.sl, s.tp); }
+  catch (e) { log(`${nombre}: señal descartada. ${e.message}`); await telegram(`⚠️ Asiático 4H ${nombre}: ${e.message}`); return; }
   const precio = await b.precio();
   if (!precioVigente(s.dir, s.entry, s.sl, s.tp, precio)) {
-    log(`${nombre}: señal ${s.dir} descartada, precio ${precio} ya pasó TP/SL o se alejó >1R de la entrada ${s.entry}.`);
+    log(`${nombre}: señal ${s.dir} descartada, precio ${precio} ya pasó TP/SL o se alejó >0.5R de la entrada ${s.entry}.`);
     return;
   }
   log(`${nombre}: RUPTURA ${s.dir} confirmada. Abriendo en modo ${cfg.MODO}...`);

@@ -96,13 +96,34 @@ function calcularTamano({ broker, entry, sl, pasoDecimales = 6,
   return { qty, slDist, riesgoReal, riesgoMaxUsd, nocional, margen: nocional / cfg.APALANCAMIENTO };
 }
 
-// Guarda de precio vigente: no abrir si ya pasó TP/SL o se alejó >1R de la entrada.
+// Guarda de niveles: SL del lado correcto y TP a 1.5R de la entrada
+// (tolerancia por redondeo del broker). Si no cuadra, NO se abre.
+// Nació del bug 2026-12-31: niveles anclados a otra entrada daban TP a 0.41R.
+function validarNiveles(dir, entry, sl, tp, tpR = 1.5) {
+  if (![entry, sl, tp].every(n => Number.isFinite(n) && n > 0)) {
+    throw new Error(`Niveles inválidos: entrada ${entry}, SL ${sl}, TP ${tp}. No se abre.`);
+  }
+  const slDist = dir === 'LONG' ? entry - sl : sl - entry;
+  const tpDist = dir === 'LONG' ? tp - entry : entry - tp;
+  if (!(slDist > 0) || !(tpDist > 0)) {
+    throw new Error(`SL/TP del lado equivocado para ${dir}: entrada ${entry}, SL ${sl}, TP ${tp}. No se abre.`);
+  }
+  const ratio = tpDist / slDist;
+  if (Math.abs(ratio - tpR) > 0.02) {
+    throw new Error(`TP a ${ratio.toFixed(2)}R, no a ${tpR}R: entrada ${entry}, SL ${sl}, TP ${tp}. No se abre.`);
+  }
+  return true;
+}
+
+// Guarda de precio vigente: no abrir si ya pasó TP/SL o se alejó >0.5R de la
+// entrada ancla (si el precio ya está lejos, los niveles quedaron viejos;
+// el bug 2026-12-31 ancló 1425 USD lejos con R=1838 y la guarda de 1R pasó).
 function precioVigente(dir, entry, sl, tp, precio) {
   const R = Math.abs(entry - sl);
   if (dir === 'LONG' && (precio >= tp || precio <= sl)) return false;
   if (dir === 'SHORT' && (precio <= tp || precio >= sl)) return false;
-  if (Math.abs(precio - entry) > R) return false;
+  if (Math.abs(precio - entry) > 0.5 * R) return false;
   return true;
 }
 
-module.exports = { log, diaMty, horaMty, diaSemanaMty, sleep, telegram, atrSeries, calcularTamano, precioVigente };
+module.exports = { log, diaMty, horaMty, diaSemanaMty, sleep, telegram, atrSeries, calcularTamano, precioVigente, validarNiveles };

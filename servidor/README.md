@@ -122,7 +122,17 @@ Guardas:
 
 Pruebas en simulación, sin claves ni órdenes: `node test-riesgo.js`
 (cierre con ganancia/pérdida recalcula, saldo ilegible cae al fijo, techo y
-piso respetados, candado con mínimo del broker).
+piso respetados, candado con mínimo del broker) y `node test-niveles.js`
+(niveles SL/TP a 1.5R, regresión del bug 2026-12-31).
+
+> **Bug corregido 2026-12-31:** los klines de Bitunix no incluyen la vela
+> en formación (Binance sí). La entrada BTC se anclaba a la apertura de la
+> vela de ruptura en vez de a la siguiente, y SL/TP salían corridos (TP a
+> ~0.41R del fill real). Ahora la entrada se ancla al cierre de la ruptura
+> si no hay vela en formación, y hay guardas nuevas: antes de abrir se
+> verifica que el TP esté a 1.5R y el SL del lado correcto, y que el precio
+> vigente no se haya alejado más de 0.5R de la entrada; si no cuadra, no
+> abre y lo registra.
 
 ## Fuente de velas
 
@@ -213,6 +223,7 @@ src/config.js           carga .env
 src/comun.js            tamaño, guardas, Telegram, hora Monterrey
 src/riesgo.js           interés compuesto: riesgo según capital real
 test-riesgo.js          pruebas del recálculo en simulación
+test-niveles.js         pruebas de niveles 1.5R (regresión 2026-12-31)
 src/senal.js            detección de ruptura (Bitunix/Binance, Capital/TwelveData)
 src/bitunix.js          órdenes Bitunix (firma doble SHA256, hedge mode)
 src/capital.js          órdenes Capital.com (demo/real según MODO)

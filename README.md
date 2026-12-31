@@ -76,7 +76,7 @@ Las claves de API viven únicamente en el `.env` de tu servidor: nunca en el có
 ## Seguridad
 
 - Sin credenciales en el repo; `.gitignore` excluye `.env`, estados, logs y datos.
-- Guardas del ejecutor: sin credenciales no opera, máximo 1 operación/día, verifica posición abierta, re-verifica el precio antes de enviar y bloquea si el mínimo del broker obligaría a arriesgar más de lo configurado.
+- Guardas del ejecutor: sin credenciales no opera, máximo 1 operación/día, verifica posición abierta, re-verifica el precio antes de enviar, verifica que el TP esté a 1.5R y el SL del lado correcto (si no cuadra, no abre) y bloquea si el mínimo del broker obligaría a arriesgar más de lo configurado.
 
 ## Novedades (2026-12-30)
 

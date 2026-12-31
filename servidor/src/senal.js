@@ -87,7 +87,16 @@ async function senalBtc() {
   if (c.c < lo && cerradas[i - 1].c >= lo) dir = 'SHORT';
   if (!dir) return { senal: null, motivo: `sin ruptura (rango ${lo.toFixed(0)}-${hi.toFixed(0)}, cierre ${c.c.toFixed(0)})` };
   const atr = atrSeries(cerradas)[i];
-  const entry = enFormacion.o, slDist = 2 * atr, s = dir === 'LONG' ? 1 : -1;
+  // OJO (bug 2026-12-31): Bitunix NO incluye la vela en formación en sus
+  // klines (solo cerradas), Binance sí. Usar siempre la última vela como
+  // "en formación" anclaba la entrada a la APERTURA de la vela de ruptura
+  // (ej. 51050.7) en vez de a la siguiente (~49625): SL/TP salían corridos
+  // y el TP quedaba a ~0.41R del fill real. Solo es vela en formación si
+  // abre después de la de ruptura y aún no cierra; si no, la entrada se
+  // ancla al cierre de la ruptura (≈ apertura siguiente, igual que EURUSD).
+  const hayFormacion = enFormacion && enFormacion.t > c.t && enFormacion.cierre > Date.now();
+  const entry = hayFormacion ? enFormacion.o : c.c;
+  const slDist = 2 * atr, s = dir === 'LONG' ? 1 : -1;
   return { senal: { instrumento: 'BTCUSDT', dir, entry, sl: entry - s * slDist, tp: entry + s * slDist * TP_R, rango: [lo, hi] } };
 }
 

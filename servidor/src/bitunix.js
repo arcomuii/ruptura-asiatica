@@ -2,7 +2,7 @@
 // Solo envía órdenes si MODO=real y hay credenciales; en demo simula.
 const crypto = require('crypto');
 const cfg = require('./config');
-const { log, sleep, calcularTamano } = require('./comun');
+const { log, sleep, calcularTamano, validarNiveles } = require('./comun');
 const BASE = 'https://fapi.bitunix.com';
 const SYMBOL = 'BTCUSDT';
 
@@ -60,6 +60,7 @@ async function saldo() {
 // Abre la operación (o la simula en demo). Devuelve el registro para el estado.
 // tamano: valores de riesgo vigentes (recalculados según capital o fijos).
 async function abrir(senal, tamano = {}) {
+  validarNiveles(senal.dir, senal.entry, senal.sl, senal.tp);
   const prec = await precision();
   const size = calcularTamano({ broker: 'bitunix', entry: senal.entry, sl: senal.sl, pasoDecimales: prec.base, ...tamano });
   if (prec.min > 0 && size.qty < prec.min) {

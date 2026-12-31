@@ -1,7 +1,7 @@
 // Capital.com EURUSD. MODO=demo usa el host demo; MODO=real el host real.
 // Sin credenciales en .env no envía nada (simula y lo dice en el log).
 const cfg = require('./config');
-const { log, calcularTamano } = require('./comun');
+const { log, calcularTamano, validarNiveles } = require('./comun');
 const HOST = cfg.MODO === 'real'
   ? 'https://api-capital.backend-capital.com'
   : 'https://demo-api-capital.backend-capital.com';
@@ -47,6 +47,7 @@ async function saldo() {
 
 // tamano: valores de riesgo vigentes (recalculados según capital o fijos).
 async function abrir(senal, tamano = {}) {
+  validarNiveles(senal.dir, senal.entry, senal.sl, senal.tp);
   const size = calcularTamano({ broker: 'capital', entry: senal.entry, sl: senal.sl, ...tamano });
   const registro = {
     broker: 'capital', instrumento: EPIC, dir: senal.dir,
