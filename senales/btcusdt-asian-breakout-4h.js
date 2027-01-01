@@ -21,11 +21,15 @@
  *   node btcusdt-asian-breakout-4h.js                       -> escaneo actual
  *   node btcusdt-asian-breakout-4h.js --backtest btcusdt-4h-4y.csv
  *
- * Fuente de velas del escaneo/tendencia: FUENTE_VELAS_BTC=bitunix (default,
- * perpetuo BTCUSDT, klines públicos de fapi.bitunix.com sin clave) o binance
- * (spot, la del backtest). Si la elegida falla, cae a la alterna. Ojo:
- * perpetuo vs spot difieren (2026-12-29 Bitunix cerraba ~$14-28 abajo de
- * Binance); los niveles salen de la fuente elegida.
+ * Fuente EN VIVO (Mago, 2026-12-31): velas públicas del perpetuo BTCUSDT
+ * de Bitunix (misma fuente que su servidor asiatico-auto), para que alerta
+ * WhatsApp, video, panel y operación compartan niveles. Si Bitunix falla
+ * o trae datos viejos, respaldo a Binance spot y se avisa en la salida
+ * (línea FUENTE y campo source de DATOS_RUPTURA). El --backtest sigue
+ * siendo Binance spot, intacto.
+ * OJO: Bitunix NO incluye la vela en formación, solo cerradas; la entrada
+ * se ancla al cierre de la vela de ruptura (≈ apertura siguiente), igual
+ * que la corrección del servidor (commit 204fabb).
  */
 const fs = require('fs');
 const TP_R = 1.5, SL_MULT = 2, COST = 0.001;
@@ -45,8 +49,52 @@ function atrSeries(candles, p = 14) {
   });
   return out;
 }
-// Tendencia semanal objetiva (para el video de Threads): ultimo cierre
-// semanal cerrado vs EMA20/EMA50 semanal (fuente FUENTE_VELAS_BTC).
+// ---------- Velas en vivo: Bitunix perpetuo (default) / Binance spot ----------
+// Misma lógica que servidor/src/senal.js del proyecto ruptura-asiatica.
+const DUR_MS = { '1m': 60e3, '15m': 15 * 60e3, '4h': 4 * 3600e3, '1w': 7 * 24 * 3600e3 };
+let ultimaFuente = null; // 'bitunix' | 'binance' (la que entregó las velas)
+const NOMBRE_FUENTE = { bitunix: 'Bitunix BTCUSDT perpetuo', binance: 'Binance BTCUSDT spot' };
+function validarFrescura(velas, intervalo) {
+  const maxEdad = intervalo === '1w' ? 14 * 24 * 3600e3 : DUR_MS[intervalo] * 3;
+  const ultima = velas[velas.length - 1];
+  if (!ultima || Date.now() - ultima.t > maxEdad) {
+    throw new Error(`velas ${intervalo} viejas (última ${ultima ? new Date(ultima.t).toISOString() : 'ninguna'})`);
+  }
+  return velas;
+}
+async function velasBitunix(intervalo = '4h', limite = 100) {
+  const res = await fetch('https://fapi.bitunix.com/api/v1/futures/market/kline' +
+    `?symbol=BTCUSDT&interval=${intervalo}&limit=${limite}`);
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.code !== 0 || !Array.isArray(j.data) || !j.data.length) {
+    throw new Error(`Bitunix klines HTTP ${res.status} code ${j.code}: ${j.msg || 'sin velas'}`);
+  }
+  return j.data.map(k => ({ t: +k.time, o: +k.open, h: +k.high, l: +k.low, c: +k.close,
+                            closeTime: +k.time + DUR_MS[intervalo] }))
+    .sort((a, b) => a.t - b.t);
+}
+async function velasBinance(intervalo = '4h', limite = 100) {
+  const raw = await (await fetch(
+    `https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=${intervalo}&limit=${limite}`)).json();
+  if (!Array.isArray(raw) || !raw.length) throw new Error('Binance sin velas');
+  return raw.map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], closeTime: k[6] }));
+}
+async function velasBtc(intervalo = '4h', limite = 100) {
+  let ultimoError;
+  for (const [nombre, fn] of [['bitunix', velasBitunix], ['binance', velasBinance]]) {
+    try {
+      const v = validarFrescura(await fn(intervalo, limite), intervalo);
+      ultimaFuente = nombre;
+      return v;
+    } catch (e) {
+      ultimoError = e;
+      console.error(`BTC velas ${intervalo}: fuente ${nombre} falló (${e.message}); probando alterna.`);
+    }
+  }
+  throw new Error('BTC sin velas frescas en Bitunix ni Binance: ' + ultimoError.message);
+}
+// Tendencia semanal objetiva: ultimo cierre semanal cerrado vs EMA20/EMA50
+// semanal, desde la misma fuente en vivo (Bitunix; respaldo Binance).
 // ALCISTA si precio > EMA20 > EMA50; BAJISTA si precio < EMA20 < EMA50;
 // en cualquier otro caso MIXTA (no se fuerza una direccion).
 function emaLast(values, period) {
@@ -54,40 +102,14 @@ function emaLast(values, period) {
   for (let i = 1; i < values.length; i++) e = values[i] * k + e * (1 - k);
   return e;
 }
-const FUENTE_BTC = (process.env.FUENTE_VELAS_BTC || 'bitunix').toLowerCase();
-const DUR_MS = { '15m': 15 * 60e3, '4h': 4 * 3600e3, '1w': 7 * 24 * 3600e3 };
-async function velasFuente(nombre, intervalo, limite) {
-  if (nombre === 'bitunix') {
-    const j = await (await fetch('https://fapi.bitunix.com/api/v1/futures/market/kline' +
-      `?symbol=BTCUSDT&interval=${intervalo}&limit=${limite}`)).json();
-    if (j.code !== 0 || !Array.isArray(j.data) || !j.data.length) throw new Error('Bitunix sin velas');
-    return j.data.map(k => ({ t: +k.time, o: +k.open, h: +k.high, l: +k.low, c: +k.close,
-                              closeTime: +k.time + DUR_MS[intervalo] })).sort((a, b) => a.t - b.t);
-  }
-  const raw = await (await fetch('https://data-api.binance.vision/api/v3/klines' +
-    `?symbol=BTCUSDT&interval=${intervalo}&limit=${limite}`)).json();
-  if (!Array.isArray(raw) || !raw.length) throw new Error('Binance sin velas');
-  return raw.map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], closeTime: k[6] }));
-}
-let fuenteUsadaBtc = FUENTE_BTC;
-async function velasBtc(intervalo, limite) {
-  const orden = FUENTE_BTC === 'binance' ? ['binance', 'bitunix'] : ['bitunix', 'binance'];
-  let err;
-  for (const nombre of orden) {
-    try { const v = await velasFuente(nombre, intervalo, limite); fuenteUsadaBtc = nombre; return v; }
-    catch (e) { err = e; console.error(`Velas BTC ${intervalo}: ${nombre} falló (${e.message}), probando alterna.`); }
-  }
-  throw err;
-}
 async function tendenciaSemanal() {
-  const raw = await velasBtc('1w', 120);
-  const closes = raw.filter(k => k.closeTime < Date.now()).map(k => k.c);
+  const v = await velasBtc('1w', 120);
+  const closes = v.filter(c => c.closeTime < Date.now()).map(c => c.c);
   const price = closes[closes.length - 1];
   const ema20 = emaLast(closes, 20), ema50 = emaLast(closes, 50);
   const label = price > ema20 && ema20 > ema50 ? 'ALCISTA'
     : price < ema20 && ema20 < ema50 ? 'BAJISTA' : 'MIXTA';
-  return { label, timeframe: 'semanal', price, ema20, ema50,
-           source: fuenteUsadaBtc === 'binance' ? 'Binance BTCUSDT spot' : 'Bitunix BTCUSDT perpetuo' };
+  return { label, timeframe: 'semanal', price, ema20, ema50, source: NOMBRE_FUENTE[ultimaFuente] };
 }
 function localHour(t) {
   return Number(new Intl.DateTimeFormat('en-US', {
@@ -174,43 +196,51 @@ function report(trades, label) {
     try { st = JSON.parse(fs.readFileSync(stateFile, 'utf8')); }
     catch { console.log('SIN_ALERTA'); return; }
     if (!st || !st.entryTime) { console.log('SIN_ALERTA'); return; }
+    // Toques TP/SL y precio actual desde Bitunix (respaldo Binance):
+    // velas 15m desde la entrada (1000 velas ≈ 10 días, cubre los 7 del plan).
+    const velas15 = (await velasBtc('15m', 1000)).filter(c => c.t >= st.entryTime);
+    const fuente = NOMBRE_FUENTE[ultimaFuente];
     if (Date.now() - st.entryTime >= 42 * 4 * 3600 * 1000) {
-      const tick = await (await fetch(
-        'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT')).json();
-      console.log(`CERRADA TIEMPO ${st.direction} entrada ${st.entry} precio ${tick.price} (7 dias)`); return;
+      const precio = velas15.length ? velas15[velas15.length - 1].c : null;
+      console.log(`CERRADA TIEMPO ${st.direction} entrada ${st.entry} precio ${precio} (7 dias) fuente ${fuente}`); return;
     }
-    const raw15 = (await velasBtc('15m', 1000)).filter(k => k.t >= st.entryTime);
-    for (const k of raw15) {
-      const hi = k.h, lo = k.l;
-      const hitSl = st.direction === 'LONG' ? lo <= st.sl : hi >= st.sl;
-      const hitTp = st.direction === 'LONG' ? hi >= st.tp : lo <= st.tp;
-      if (hitSl) { console.log(`CERRADA SL ${st.direction} entrada ${st.entry} SL ${st.sl}`); return; }
-      if (hitTp) { console.log(`CERRADA TP ${st.direction} entrada ${st.entry} TP ${st.tp}`); return; }
+    for (const c of velas15) {
+      const hitSl = st.direction === 'LONG' ? c.l <= st.sl : c.h >= st.sl;
+      const hitTp = st.direction === 'LONG' ? c.h >= st.tp : c.l <= st.tp;
+      if (hitSl) { console.log(`CERRADA SL ${st.direction} entrada ${st.entry} SL ${st.sl} fuente ${fuente}`); return; }
+      if (hitTp) { console.log(`CERRADA TP ${st.direction} entrada ${st.entry} TP ${st.tp} fuente ${fuente}`); return; }
     }
-    const lastClose = raw15.length ? raw15[raw15.length - 1].c : null;
-    console.log(`ABIERTA ${st.direction} entrada ${st.entry} SL ${st.sl} TP ${st.tp} precio ${lastClose}`);
+    const lastClose = velas15.length ? velas15[velas15.length - 1].c : null;
+    console.log(`ABIERTA ${st.direction} entrada ${st.entry} SL ${st.sl} TP ${st.tp} precio ${lastClose} fuente ${fuente}`);
     return;
   }
   if (process.argv[2] === '--tendencia') {
     console.log('TENDENCIA ' + JSON.stringify(await tendenciaSemanal())); return;
   }
-  // Escaneo actual: ultima vela 4H cerrada (Bitunix perpetuo o Binance spot)
+  // Escaneo actual: ultima vela 4H cerrada de Bitunix (respaldo Binance)
   const C = await velasBtc('4h', 100);
+  const fuenteVelas = ultimaFuente;
   const closed = C.filter(c => c.closeTime < Date.now());
-  const forming = C[C.length - 1];
   const i = closed.length - 1;
   const ATR = atrSeries(closed);
   const dir = signalAt(closed, i);
-  if (!dir) { console.log('Sin ruptura valida'); return; }
-  const entry = forming.o, slDist = ATR[i] * SL_MULT;
+  if (!dir) { console.log('Sin ruptura valida'); console.log('FUENTE ' + NOMBRE_FUENTE[fuenteVelas]); return; }
+  // Bitunix no trae la vela en formación: solo es en formación si abre
+  // después de la de ruptura y aún no cierra (Binance); si no, la entrada
+  // se ancla al cierre de la ruptura (≈ apertura siguiente).
+  const ultima = C[C.length - 1];
+  const hayFormacion = ultima.t > closed[i].t && ultima.closeTime > Date.now();
+  const entry = hayFormacion ? ultima.o : closed[i].c, slDist = ATR[i] * SL_MULT;
   console.log(`ENTRADA ${dir === 1 ? 'LONG' : 'SHORT'} ~${entry.toFixed(2)} | ` +
     `SL ${(entry - dir * slDist).toFixed(2)} | TP ${(entry + dir * slDist * TP_R).toFixed(2)} (1.5R)`);
+  console.log('FUENTE ' + NOMBRE_FUENTE[fuenteVelas] +
+    (fuenteVelas === 'binance' ? ' (respaldo: Bitunix no respondió)' : ''));
   const w = closed.slice(i - 2, i);
   const fmtH = t => String(localHour(t)).padStart(2, '0') + ':00';
-  // --con-tendencia solo lo piden las tareas de video, para no frenar el aviso.
   const trend = process.argv.includes('--con-tendencia') ? await tendenciaSemanal() : undefined;
   console.log('DATOS_RUPTURA ' + JSON.stringify({
     instrument: 'BTC', direction: dir === 1 ? 'LONG' : 'SHORT', trend,
+    source: NOMBRE_FUENTE[fuenteVelas],
     rangeHigh: Math.max(...w.map(x => x.h)), rangeLow: Math.min(...w.map(x => x.l)),
     breakClose: closed[i].c, breakTime: fmtH(closed[i].t),
     candles: [...w, closed[i]].map(c => ({ label: fmtH(c.t), o: c.o, h: c.h, l: c.l, c: c.c })),
